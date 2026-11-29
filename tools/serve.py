@@ -8,6 +8,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"   # connexions gardées ouvertes : beaucoup moins de connexions coupées sous Windows
     def end_headers(self):
         self.send_header("Cache-Control", "no-store")
         super().end_headers()

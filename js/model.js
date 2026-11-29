@@ -52,6 +52,7 @@ export const PARAM = {
   kPlume: 1.6,              // panache : w = kPlume · B^(1/3) · z^(-1/3) (théorie MTT : 2,55 · rendement^(1/3))
   bRef: 44000, bExp: 0.5,   // flux du panache ramené vers bRef : B' = bRef^(1-bExp) B^bExp (les écarts de bassin entre pompes d'un même jour ne se retrouvent qu'à moitié dans les varios)
   trigSd: 1000,             // écart type du point de déclenchement autour de la zone favorable (m) : 7 pompes sur 8 dans l'ellipse le 8/07
+  kDrift: 0.6,              // dérive des thermiques / vent de la couche convective (windAt) : 0,59 sur 6 177 dérives de spirales (29/11/2026)
   z0Plume: 150,             // origine virtuelle du panache sous le sol (m)
   excess: [0.4, 1.6],       // surchauffe de la particule au départ : a + b · min(1, H/300) (K)
   ceilFrac: 0.93,           // plafond sans cumulus : fraction de la couche convective
@@ -639,7 +640,7 @@ export function uncertainty(s, seed, N = 200) {
   const vz = new Float32Array(N), ce = new Float32Array(N), air = new Float32Array(N), core = new Float32Array(N);
   const xs = new Float32Array(N), ys = new Float32Array(N);
   const l11 = Math.sqrt(Math.max(0, s.cov[0])), l21 = l11 > 0 ? s.cov[1] / l11 : 0, l22 = Math.sqrt(Math.max(0, s.cov[2] - l21 * l21));
-  const U0 = Math.hypot(s.wu, s.wv), th0 = Math.atan2(s.wu, s.wv);
+  const U0 = PARAM.kDrift * Math.hypot(s.wu, s.wv), th0 = Math.atan2(s.wu, s.wv);
   const bankCount = new Uint16Array(CIRCLES.length);
   let ok = 0;
   for (let k = 0; k < N; k++) {
@@ -1229,7 +1230,7 @@ export function pumpStructure(T, F, i, j) {
     let best = null;
     for (let deg = 25; deg <= 60; deg += 5) { const c = circle(deg), vz = wAt(L, c.R) - c.sink; if (!best || vz > best.vz) best = { deg, vz, R: c.R }; }
     levels.push({ z, x, y, u, v, core, rHalf, rEdge: rEdge || 600, rSink, wMin, wA: L.wA * fw, RA: L.RA, wP: L.wP * fw, RP: L.RP, best });
-    if (k < NL) { const dz = (Math.max(z0 + 100, ceil) - z0) / NL, dt = dz / Math.max(1.5, core * 0.7); x += u * dt; y += v * dt; }
+    if (k < NL) { const dz = (Math.max(z0 + 100, ceil) - z0) / NL, dt = dz / Math.max(1.5, core * 0.7); x += PARAM.kDrift * u * dt; y += PARAM.kDrift * v * dt; }   // dérive mesurée : 0,6 × vent prévu
   }
   // Vz selon l'inclinaison, moyenne sur la bande où l'on spirale (30 à 70 % de la couche, comme la carte)
   const band = PARAM.heights.map(zr => layer(wstar, zi, B, kf, 1, 1, zr));

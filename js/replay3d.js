@@ -119,9 +119,12 @@ export async function openReplay3D(el, C) {
   tg.setIndex(new THREE.BufferAttribute(idx, 1)); tg.computeVertexNormals();
   scene.add(new THREE.Mesh(tg, new THREE.MeshLambertMaterial({ vertexColors: true })));
   R.box = { x0: X(lo0) - mx, x1: X(lo1) + mx, z0: Z(la1) - mx, z1: Z(la0) + mx };
+  // hors de la zone couverte par le relief : sol plat neutre à 200 m (pas de données)
+  const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x55604f }));
+  plane.scale.set(800000, 1, 800000); plane.position.y = 150; scene.add(plane);
   const ground = (lat, lon) => {
-    const i = Math.min(meta.nx - 1, Math.max(0, Math.floor(ci(lon)))), j = Math.min(meta.ny - 1, Math.max(0, Math.floor(cj(lat))));
-    return elev[j * meta.nx + i];
+    const i = Math.floor(ci(lon)), j = Math.floor(cj(lat));
+    return i < 0 || j < 0 || i >= meta.nx || j >= meta.ny ? 150 : elev[j * meta.nx + i];
   };
   R.ground = ground;
 
