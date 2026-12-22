@@ -182,7 +182,7 @@
       <section class="about" data-tab="aide">
         <h2>Comment lire cette carte</h2>
         <p>Chaque heure, le site calcule l'énergie reçue par chaque pente de 150 m (soleil, ombres portées, nuages) et la chaleur que le sol rend à l'air. Les brises de pente et le vent, ajusté au relief, ramassent cette chaleur et la concentrent là où ils convergent : ce sont les <b>pompes</b>, plus fortes et plus étroites que les thermiques ordinaires autour.</p>
-        <p>Dans <b>Vols et rejeu</b>, choisissez un pilote et un jour (ou chargez votre trace) puis ▶ : le planeur avance en accéléré avec les pompes prévues heure par heure, sur la carte ou en 3D (relief à l'échelle, chaque pompe tracée du départ au plafond, penchée par le vent). Le bandeau compare en direct la Vz relevée à la pompe prévue la plus proche ; les autres planeurs du même jour volent en même temps.</p>
+        <p>Dans <b>Vols et rejeu</b>, choisissez un pilote et un jour (ou chargez votre trace) puis ▶ : le planeur avance en accéléré avec les pompes prévues heure par heure, sur la carte ou en 3D (relief à l'échelle, chaque pompe est une colonne du départ au plafond, penchée par le vent). Le bandeau compare en direct la Vz relevée à la pompe prévue la plus proche ; les autres planeurs du même jour volent en même temps.</p>
         <p>Sur téléphone, les boutons du bas ouvrent les volets, et le calcul se limite à 45 km autour du terrain : c'est plus rapide. Pour toute la carte : <b>Carte → Zone calculée</b>.</p>
         <p>L'<b>ellipse</b> est la zone où l'on a 95 % de chances de trouver le thermique en spiralant ; elle s'allonge dans le sens où le modèle hésite (le long d'une crête, sous le vent). La <b>fiabilité</b> est une fréquence relevée sur les vols : la part des planeurs passés à moins de 500 m d'une pompe semblable qui se sont arrêtés pour y spiraler. En moyenne, un sur quatre : <b>40 % est donc un très bon emplacement</b>. Elle dépend du relief, de la chaleur du sol et des spirales des vols passés au même endroit. Le curseur n'affiche que les pompes au-dessus du seuil choisi. Cliquez sur une pompe pour la voir en 3D (vitesses selon l'altitude, inclinaison conseillée, turbulence) ; au-dessus de 3 m/s, vous voyez aussi d'où vient son air et ce qu'elle devient selon le vent.</p>
         <p class="warn">Modèle expérimental, recalé sur 281 traces de vol de huit pilotes de Challes et Morestel. La force de la journée est assez bien suivie ; celle d'une pompe précise reste incertaine (± 0,8 m/s), et l'emplacement aussi : un peu moins d'une spirale sur deux a lieu à moins de 1 km d'une pompe affichée. Une prévision vaut presque autant un ou deux jours avant que le jour même, nettement moins à trois jours. Il ne remplace ni un briefing météo ni votre jugement en vol.</p>
@@ -208,14 +208,14 @@
       <div class="winbody">
         <div class="view3d">
           <div id="pump3d" aria-label="Pompe en trois dimensions"></div>
-          <div class="legend3d">
-            <span><i class="sw core"></i>pompe prévue (Vz au vario) ; voiles : étroite à large</span>
-            <span><i class="sw helix"></i>spirales réelles d'autres jours</span>
-            <span><i class="sw edge"></i>zones où la trouver (50 % et 95 %)</span>
-            <span><i class="sw glider"></i>spirale conseillée</span>
-            <span><i class="sw feed"></i>air qui la nourrit</span>
+          <div class="legend3d" id="layers3d" role="group" aria-label="Éléments affichés">
+            <button type="button" data-k="air"><i class="sw core"></i>air qui monte</button>
+            <button type="button" data-k="traces"><i class="sw helix"></i>vraies traces</button>
+            <button type="button" data-k="zones"><i class="sw edge"></i>zones où chercher</button>
+            <button type="button" data-k="sol"><i class="sw feed"></i>air au sol</button>
+            <button type="button" data-k="chaleur"><i class="sw heat"></i>chaleur du sol</button>
           </div>
-          <p class="hint">Glisser pour tourner, molette ou pincer pour zoomer. Relief à l'échelle, ±3 km autour du départ. La colonne montre une pompe moyenne : la vraie peut être ailleurs dans les zones blanches.</p>
+          <p class="hint">Glisser pour tourner, molette ou pincer pour zoomer. Tout est à l'échelle sauf le planeur, grossi 3 fois ; le temps passe 8 fois plus vite. Les traces viennent d'autres jours, donc d'un autre vent. La colonne montre une pompe moyenne : la vraie est dans le cercle blanc plein une fois sur deux, dans le cercle pointillé 95 fois sur 100.</p>
         </div>
         <div class="side3d">
           <p id="pumpText" class="summary"></p>

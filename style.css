@@ -22,7 +22,6 @@ main { flex: 1; display: flex; min-height: 0; }
 #view3d { position: absolute; inset: 0; z-index: 1100; background: #0b0d0e; overflow: hidden; touch-action: none; }
 #view3d[hidden] { display: none; }
 #view3d canvas { display: block; }
-#view3d .lbl { position: absolute; transform: translate(-50%, -100%); font-size: 12px; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 2px #000; pointer-events: none; white-space: nowrap; font-weight: 600; }
 #replayBar { position: absolute; left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom)); z-index: 1200;
   background: rgba(17, 20, 22, .92); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; box-shadow: 0 4px 18px rgba(0, 0, 0, .45); }
 #replayBar[hidden] { display: none; }
@@ -129,7 +128,9 @@ button.big { display: block; width: 100%; margin-top: 10px; padding: 9px 12px; b
 .view3d { display: flex; flex-direction: column; min-height: 0; min-width: 0; padding: 12px; }
 #pump3d { flex: 1; min-height: 260px; border-radius: 8px; background: #0b0d0e; overflow: hidden; position: relative; touch-action: none; }
 #pump3d canvas { display: block; }
-#pump3d .lbl { position: absolute; transform: translate(-50%, -50%); font-size: 12px; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; pointer-events: none; white-space: nowrap; }
+#pump3d .lbl, #view3d .lbl { position: absolute; left: 0; top: 0; font-size: 12px; line-height: 1.25; text-align: center; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 2px #000; pointer-events: none; white-space: nowrap; will-change: transform; }
+#pump3d .lbl.strong, #view3d .lbl.strong, #view3d .lbl.spot3d { background: rgba(11, 13, 14, .62); border-radius: 5px; padding: 1px 6px; text-shadow: none; }
+#pump3d .lbl.tick { color: #e6ebef; font-size: 11px; } #view3d .lbl small { color: #cfd6db; font-size: 10.5px; }
 .side3d { overflow-y: auto; padding: 12px 16px; border-left: 1px solid var(--line); min-width: 0; }
 .side3d .summary { margin-top: 0; }
 #pumpProfile, #pumpBank { width: 100%; height: auto; margin-top: 10px; display: block; border-radius: 8px; background: var(--surf2); }
@@ -139,6 +140,8 @@ button.big { display: block; width: 100%; margin-top: 10px; padding: 9px 12px; b
 .sw.edge { background: rgba(255, 255, 255, .25); border: 1px solid rgba(255, 255, 255, .5); }
 .sw.helix { height: 3px !important; background: repeating-linear-gradient(90deg, #ef4444 0 4px, transparent 4px 6px); }
 .sw.glider { background: #f97316; height: 3px; }
+.legend3d button { padding: 3px 9px; font-size: 12px; min-height: 0; border-radius: 14px; opacity: .55; } .legend3d button.on { opacity: 1; border-color: var(--muted); }
+.sw.heat { background: linear-gradient(90deg, #5a2412, #d95926, #fbe3cf); }
 .sw.feed { background: #a5f3fc; height: 3px; }
 @media (max-width: 860px), (orientation: landscape) and (max-height: 500px) {
   .winbody { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
@@ -186,7 +189,8 @@ button.big { display: block; width: 100%; margin-top: 10px; padding: 9px 12px; b
   .replaying #mHour { display: none; }
   .rprow { gap: 6px; } .rprow button, .rprow select { padding: 4px 8px; font-size: 14px; } .rprow label { font-size: 13px; }
   .rprow input[type=range] { order: 9; flex-basis: 100%; }
-  .rpinfo { font-size: 12px; max-height: 6.2em; overflow-y: auto; }
+  .rpinfo { font-size: 12px; max-height: 5.7em; overflow-y: auto; }
+  #rpMateList:not([hidden]) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } #rpMateList button { flex: none; min-height: 34px; padding: 3px 9px; }
   .leaflet-control-zoom { display: none; }
   .leaflet-control-attribution { font-size: 9px; }
   .win { padding: 0; } .winbox { height: 100dvh; border-radius: 0; border: 0; padding-top: env(safe-area-inset-top); }
@@ -199,5 +203,5 @@ button.big { display: block; width: 100%; margin-top: 10px; padding: 9px 12px; b
   #tabs button { min-height: 36px; } #panel { bottom: calc(47px + max(5px, env(safe-area-inset-bottom))); }
   #replayBar:not([hidden]) { right: auto; width: min(56%, 460px); }
   .rpinfo { max-height: 3.6em; } #rpMateList { display: none; }
-  .winbody { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); overflow: hidden; } .view3d { min-height: 0; } #pump3d { min-height: 120px; } .legend3d, .view3d .hint, .view3d .muted { display: none; } .winhead { padding: 4px 12px; } .side3d { overflow-y: auto; border-top: 0; }
+  .winbody { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); overflow: hidden; } .view3d { min-height: 0; } #pump3d { min-height: 120px; } .view3d .hint, .view3d .muted { display: none; } .winhead { padding: 4px 12px; } .side3d { overflow-y: auto; border-top: 0; }
 }

@@ -83,7 +83,7 @@ function useGlider(g) {
 }
 
 async function day(m) {
-  cur.token = m.token; cur.pending = [];
+  cur.token = m.token; cur.pending = []; cur.keep = m.hour;
   cancelQueued();
   useGlider(m.glider);
   const W = await fetchRange(T.meta, m.start, m.end, m.model, DATA, s => post({ type: "wait", token: m.token, seconds: s }));
@@ -133,8 +133,11 @@ function store(h, F) {
   cur.hours.set(h, { climb, ceil: F.ceil, H, conv, arrows, surf: new Float32Array(surf), wave: F.wave, ridge: F.ridge });
   // champs complets gardés pour les deux dernières heures (diagnostic au clic)
   cur.full.set(h, F);
-  while (cur.full.size > 2) cur.full.delete(cur.full.keys().next().value);
+  trimFull();
 }
+
+/** Deux heures complètes en mémoire, dont toujours l'heure affichée : un clic pendant le calcul de la journée répond aussitôt. */
+function trimFull() { for (const k of [...cur.full.keys()]) if (cur.full.size > 2 && k !== cur.keep) cur.full.delete(k); }
 
 // ---------------------------------------------------------------- image d'un calque
 function render(m) {
@@ -169,13 +172,14 @@ async function fullHour(h) {
     const idx = hourIndex(cur.W, cur.date, h);
     F = await computeAsync(cur.W, idx, true);
     cur.full.set(h, F);
-    while (cur.full.size > 2) cur.full.delete(cur.full.keys().next().value);
+    trimFull();
   }
   return F;
 }
 
 async function point(m) {
   if (m.token !== cur.token) return;
+  cur.keep = m.h;
   if (!cur.hours.has(m.h)) { cur.pending.push({ kind: "point", m }); return; }
   const F = await fullHour(m.h);
   const D = pointSounding(T, F, m.i, m.j);

@@ -2,11 +2,13 @@
 // alimentation des pompes, choix et comparaison des modèles météo.
 import { SCALES, css } from "./scales.js";
 import { addDays, isoDate, MODELS, DEFAULT_MODEL, fetchEnsemble } from "./weather.js";
-import { loadReal, realNear } from "./reels.js";
-import { drawBank, drawProfile, pause3D, pumpText, showPump3D } from "./pump3d.js";
+import { loadReal, loadTraces, realNear } from "./reels.js";
+import { drawBank, drawProfile, layers3D, pause3D, pumpText, showPump3D, toggleLayer } from "./pump3d.js";
+import { smoothTrack } from "./relief3d.js";
+import { sunPosition } from "./sun.js";
 import { GLIDERS } from "./model.js";
-import { compareFlight, findThermals, flightStats, localHour, parseIGC } from "./igc.js";
-import { openReplay3D, pauseReplay3D, setFollow, setReplayMates, setReplaySpots, updateReplay3D } from "./replay3d.js";
+import { cleanTrack, compareFlight, findThermals, flightStats, localHour, parseIGC, seaLevel, utcOf } from "./igc.js";
+import { openReplay3D, pauseReplay3D, setFollow, setPad, setReplayMates, setReplaySpots, updateReplay3D } from "./replay3d.js";
 
 const $ = id => document.getElementById(id);
 const H0 = 7, H1 = 21;
@@ -549,7 +551,10 @@ async function loadFlights(files) {
   st.flights = st.flights || [];
   for (const f of files) {
     try {
-      const F = parseIGC(await f.text()), th = findThermals(F);
+      const F = cleanTrack(parseIGC(await f.text()));
+      st.elev = await ensureElev();
+      if (st.elev) seaLevel(F, groundAt);
+      const th = findThermals(F);
       st.flights.push({ name: f.name.replace(/\.igc$/i, ""), F, th });
     } catch (e) { setStatus(`${f.name} : ${e.message}`, true); }
   }
@@ -570,10 +575,11 @@ function drawFlightList() {
 function selectFlight(fl, keepView = false) {
   st.flight = fl; drawFlightList();
   flightLayer.clearLayers();
-  const pts = fl.F.fixes.filter((_, k) => k % 3 === 0).map(f => [f.lat, f.lon]);
-  flightLayer.addLayer(L.polyline(pts, { color: "#0b0d0e", weight: 4, opacity: 0.6, interactive: false }));
-  flightLayer.addLayer(L.polyline(pts, { color: "#ffffff", weight: 1.8, opacity: 0.9, interactive: false }));
-  if (!keepView) map.fitBounds(L.latLngBounds(pts).pad(0.1));
+  const S = smoothOf(fl), parts = [[]];                   // un trou dans l'enregistrement coupe le trait
+  S.forEach(f => { if (f.gap) parts.push([]); parts[parts.length - 1].push([f.lat, f.lon]); });
+  flightLayer.addLayer(L.polyline(parts, { color: "#0b0d0e", weight: 4, opacity: 0.6, interactive: false, smoothFactor: 0.7 }));
+  flightLayer.addLayer(L.polyline(parts, { color: "#ffffff", weight: 1.8, opacity: 0.9, interactive: false, smoothFactor: 0.7 }));
+  if (!keepView) map.fitBounds(L.latLngBounds(parts.flat()).pad(0.1));
   const first = fl.th.find(T => T.gain >= 200) || fl.th[0];
   if (first) { st.hour = Math.min(H1, Math.max(H0, Math.round(first.h))); $("hour").value = st.hour; }
   if (st.date === fl.F.date && st.done) showFlight();
@@ -739,10 +745,11 @@ async function loadMates(fl) {
       const col = MATE[q], mk = L.marker([0, 0], { keyboard: false, zIndexOffset: 1500, icon: L.divIcon({ className: "mate-ico", iconSize: [26, 26], iconAnchor: [13, 13],
         html: `<svg width="26" height="26" viewBox="-17 -17 34 34"><g stroke="#0b0d0e" stroke-width="2.6" stroke-linejoin="round" paint-order="stroke" fill="${col}"><path d="M-15 -1.5 L15 -1.5 L15 1 L-15 1 Z"/><path d="M-1.3 -9 L1.3 -9 L1 13 L-1 13 Z"/><path d="M-5 11 L5 11 L5 13 L-5 13 Z"/></g></svg><span style="color:${col}">${m.who}</span>` }) });
       mk.on("click", () => { const v = st.base.vols.find(v => v.id === m.baseId); if (v) loadBaseFlight(v, rp.t); });
-      m.kin = m.kin || flightKinematics(m.F);
-      return { fl: m, col, mk, k: 0 };
+      m.kin = m.kin || flightKinematics(smoothOf(m));
+      const two = L0.filter(v => v.p === L0.find(v => v.id === m.baseId).p).length > 1;
+      return { fl: m, col, mk, k: 0, name: m.who + (two ? ` (${hm(localHour(m.F.date, m.F.fixes[0].t))})` : "") };
     });
-    $("rpMateList").innerHTML = fl.mates.map(m => `<button type="button" data-id="${m.fl.baseId}" title="Suivre ce planeur"><i style="background:${m.col}"></i>${m.fl.who}</button>`).join("");
+    $("rpMateList").innerHTML = fl.mates.map(m => `<button type="button" data-id="${m.fl.baseId}" title="Suivre ce planeur"><i style="background:${m.col}"></i>${m.name}</button>`).join("");
   }
   $("rpMateList").hidden = !fl.mates.length;
   drawReplay(true);
@@ -751,7 +758,7 @@ async function loadMates(fl) {
 function matesAt(fl, t) {
   const out = [];
   for (const m of fl.mates || []) {
-    const P = m.fl.F.fixes, n = P.length;
+    const P = m.fl.S, n = P.length;
     if (t < P[0].t || t > P[n - 1].t) { m.k = 0; continue; }
     let k = Math.min(m.k, n - 2);
     while (k > 0 && P[k].t > t) k--;
@@ -805,9 +812,12 @@ async function loadBaseFlight(v, at = null) {
   selectFlight(fl, at != null);
 }
 
+/** Trace lissée d'un vol (un point toutes les 1,5 s environ), gardée en mémoire. */
+function smoothOf(fl) { return fl.S || (fl.S = smoothTrack(fl.F.fixes)); }
+
 /** Grandeurs de chaque point : Vz sur ±10 s, vitesse sol sur ±6 s, cap, inclinaison déduite du taux de virage. */
-function flightKinematics(F) {
-  const P = F.fixes, n = P.length, vz = new Float32Array(n), gs = new Float32Array(n), hd = new Float32Array(n), bank = new Float32Array(n);
+function flightKinematics(P) {
+  const n = P.length, vz = new Float32Array(n), gs = new Float32Array(n), hd = new Float32Array(n), bank = new Float32Array(n);
   const E = (a, b) => (b.lon - a.lon) * D2R * 6371000 * Math.cos(a.lat * D2R), N = (a, b) => (b.lat - a.lat) * D2R * 6371000;
   for (let k = 0, a = 0, b = 0; k < n; k++) {
     while (P[a].t < P[k].t - 10) a++;
@@ -849,9 +859,9 @@ function groundAt(lat, lon) {
 }
 
 function prepReplay(fl) {
-  fl.kin = fl.kin || flightKinematics(fl.F);
+  fl.kin = fl.kin || flightKinematics(smoothOf(fl));
   rp.fl = fl; rp.playing = false; rp.k = 0;
-  const P = fl.F.fixes;
+  const P = fl.S;
   rp.t0 = P[0].t; rp.t1 = P[P.length - 1].t;
   // départ : un peu avant la première spirale avec du gain (le remorquage ou le treuil passent vite)
   const first = fl.th.find(T => T.gain >= 200);
@@ -889,19 +899,19 @@ async function toggle3D(on) {
   if (!E) { setStatus("Relief indisponible pour la 3D", true); return; }
   st.elev = E;
   try {
-    await openReplay3D($("view3d"), { meta: st.meta.full, elev: E, F: rp.fl.F, vz: rp.fl.kin.vz });
+    await openReplay3D($("view3d"), { meta: { ...st.meta.full, dataVersion: st.meta.dataVersion }, elev: E, S: rp.fl.S, vz: rp.fl.kin.vz, sun: sunPosition(utcOf(rp.fl.F.date, localHour(rp.fl.F.date, rp.t)), rp.fl.S[0].lat, rp.fl.S[0].lon) });
     setFollow($("rpFollow").checked);
   } catch (e) { setStatus("Vue 3D impossible : " + e.message, true); return; }
   drawReplay(true);
 }
 
-const vzCol = v => v >= 0.2 ? css(SCALES.climb.col(Math.min(6, v))) : v > -1 ? "#d4dade" : "#6d9ef2";
+const vzCol = v => v >= 0.2 ? css(SCALES.climb.col(Math.min(6, Math.round(v * 2) / 2 || 0.3))) : v > -1 ? "#d4dade" : "#6d9ef2";
 const sgn = x => (x >= 0 ? "+" : "−") + fr(Math.abs(x));
 
 function drawReplay(force = false) {
   const fl = rp.fl;
   if (!fl) return;
-  const P = fl.F.fixes, n = P.length;
+  const P = fl.S, n = P.length;
   let k = Math.min(rp.k, n - 2);
   while (k > 0 && P[k].t > rp.t) k--;
   while (k < n - 2 && P[k + 1].t <= rp.t) k++;
@@ -920,7 +930,7 @@ function drawReplay(force = false) {
   const g = rpGlider.getElement();
   if (g && g.firstChild) g.firstChild.style.transform = `rotate(${hd / D2R}deg)`;
   const now = performance.now();
-  if (force || now - rp.drawn > 120) {
+  if (!rp.three && (force || now - rp.drawn > 120)) {     // carte cachée par la vue 3D : rien à y redessiner
     rp.drawn = now;
     rpTrail.clearLayers();
     let s = k;
@@ -935,7 +945,7 @@ function drawReplay(force = false) {
         run = [pt]; col = c;
       }
     }
-    if (!rp.three && $("rpFollow").checked) {
+    if ($("rpFollow").checked) {
       const sz = map.getSize(), bar = $("replayBar").offsetHeight + 20, m = [sz.x * 0.25, sz.y * 0.22];
       map.panInside(ll, { paddingTopLeft: m, paddingBottomRight: [m[0], m[1] + bar], animate: true, duration: 0.6 });
     }
@@ -950,9 +960,10 @@ function drawReplay(force = false) {
     if (e && e.firstChild) e.firstChild.style.transform = `rotate(${x.hd / D2R}deg)`;
   }
   if (rp.three) {
-    updateReplay3D(k, frac, hd, bank);
-    setReplayMates(mates.map(x => ({ lat: x.lat, lon: x.lon, alt: x.alt, hd: x.hd, bank: x.bank, col: x.m.col, name: x.m.fl.who })));
-    setReplaySpots(st.date === fl.F.date ? spotsAt(st.hour) : null, +$("minProb").value / 100, `${st.token}:${st.hour}:${$("minProb").value}`);
+    if (force || now - rp.info > 200) setPad($("replayBar").offsetWidth, $("replayBar").offsetHeight);
+    updateReplay3D(k, { lat, lon, alt }, hd, bank);
+    setReplayMates(mates.map(x => ({ lat: x.lat, lon: x.lon, alt: x.alt, hd: x.hd, bank: x.bank, col: x.m.col, name: x.m.name, S: x.m.fl.S, k: x.k })));
+    setReplaySpots(st.date === fl.F.date ? spotsAt(st.hour) : null, +$("minProb").value / 100, `${st.token}:${st.hour}:${$("minProb").value}:${st.hours.has(st.hour)}`);
   }
   if (force || now - rp.info > 200) { rp.info = now; replayInfo(fl, k, lat, lon, alt, mates); }
 }
@@ -1146,7 +1157,7 @@ function showPoint(D) {
   const w = Math.hypot(D.wu, D.wv), u = D.u, s = Math.hypot(D.su, D.sv);
   $("pointTitle").textContent = D.pump ? `Pompe à ${km(D.z0)} m` : `Point à ${km(D.z0)} m`;
   if (D.pump) {
-    st.pumpData = { P: D.pump, feed: D.feed || null, hour: st.hour };
+    st.pumpData = { P: D.pump, feed: D.feed || null, hour: st.hour, date: st.date, cu: !!D.cu };
     $("open3d").hidden = false;
     if (!$("pumpWin").hidden) open3D();
   }
@@ -1174,7 +1185,17 @@ function open3D() {
   $("pumpText").innerHTML = pumpText(P, real);
   drawProfile($("pumpProfile"), P);
   drawBank($("pumpBank"), P);
-  showPump3D($("pump3d"), P, X.feed, real).catch(e => { $("pump3d").innerHTML = `<p class="hint" style="padding:12px">Vue 3D indisponible : ${e.message}</p>`; });
+  const meta = { ...st.meta.full, dx: st.meta.dx, dataVersion: st.meta.dataVersion };
+  ensureElev().then(elev => {
+    if (!elev) throw new Error("relief indisponible");
+    st.elev = elev;
+    if ($("pumpWin").hidden) return null;
+    return showPump3D($("pump3d"), P, { meta, elev, lat: plat, lon: plon, sun: sunPosition(utcOf(X.date, X.hour), plat, plon), cu: X.cu, feed: X.feed, traces: loadTraces(st.meta, plat, plon, 1200) });
+  }).catch(e => setStatus("Vue 3D indisponible : " + e.message, true));
+}
+for (const b of document.querySelectorAll("#layers3d button")) {
+  const k = b.dataset.k, set = on => { toggleLayer(k, on); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); };
+  set(layers3D[k]); b.addEventListener("click", () => set(!layers3D[k]));
 }
 function close3D() { $("pumpWin").hidden = true; pause3D(); }
 

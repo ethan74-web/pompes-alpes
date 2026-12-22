@@ -18,7 +18,7 @@ export function parseIGC(text) {
       if (l[23] === "W") lon = -lon;
       const pa = +l.slice(25, 30), ga = +l.slice(30, 35);
       if (!(lat || lon)) continue;
-      fx.push({ t, lat, lon, alt: ga > 0 ? ga : pa });
+      fx.push({ t, lat, lon, alt: ga > 0 ? ga : pa, pa, ga });
     }
   }
   // passage de minuit UTC
@@ -37,6 +37,54 @@ function offsetUTC(ms) {
   const y = new Date(ms).getUTCFullYear();
   const lastSun = m => { const d = new Date(Date.UTC(y, m + 1, 0)); return Date.UTC(y, m, d.getUTCDate() - d.getUTCDay()) + 3600e3; };
   return ms >= lastSun(2) && ms < lastSun(9) ? 7200 : 3600;
+}
+/** Instant UTC (ms) de l'heure locale décimale h du jour date. */
+export function utcOf(date, h) { const ms = Date.parse(date + "T00:00:00Z") + h * 3600e3; return ms - offsetUTC(ms) * 1000; }
+
+/**
+ * Trace débarrassée des points aberrants, comme celles de la base (tools/traces.py) : position qui saute à plus de 100 m/s,
+ * et altitude GPS hachée, remplacée par l'altitude pression (régulière) recalée sur la médiane GPS des deux minutes autour.
+ */
+export function cleanTrack(F) {
+  const P = []; let bad = 0;
+  for (const f of F.fixes) {
+    const a = P[P.length - 1];
+    if (a && bad < 8 && Math.hypot(east(a, f), north(a, f)) > 100 * (f.t - a.t) + 30) { bad++; continue; }
+    bad = 0; P.push(f);
+  }
+  const n = P.length, both = P.filter(f => f.pa > 0 && f.ga > 0).length, med = L => L.sort((x, y) => x - y)[L.length >> 1];
+  if (both > 0.7 * n && new Set(P.map(f => f.pa)).size > 20) {
+    const D = [];                                        // écart GPS - pression : médiane par tranche de 60 s, puis interpolé
+    for (let k = 0; k < n;) { const t0 = P[k].t, L = []; let q = k; while (q < n && P[q].t < t0 + 60) { if (P[q].pa > 0 && P[q].ga > 0) L.push(P[q].ga - P[q].pa); q++; } if (L.length) D.push([(t0 + P[q - 1].t) / 2, med(L)]); k = q; }
+    let j = 0;
+    for (const f of P) {
+      if (!(f.pa > 0)) continue;
+      while (j < D.length - 2 && D[j + 1][0] < f.t) j++;
+      const a = D[j], b = D[Math.min(D.length - 1, j + 1)], u = b[0] > a[0] ? Math.min(1, Math.max(0, (f.t - a[0]) / (b[0] - a[0]))) : 0;
+      f.alt = f.pa + a[1] + (b[1] - a[1]) * u;
+    }
+  } else {
+    const A = P.map(f => f.alt);
+    for (let k = 2; k < n - 2; k++) { const m = med(A.slice(k - 2, k + 3)); if (Math.abs(A[k] - m) > 40) P[k].alt = m; }
+  }
+  F.fixes = P;
+  return F;
+}
+
+/**
+ * Altitudes ramenées au-dessus de la mer : à l'arrêt avant le décollage et après l'atterrissage, le planeur est au sol. Presque
+ * tous les enregistreurs donnent l'altitude GPS au-dessus de l'ellipsoïde, environ 50 m trop haut dans les Alpes.
+ * ground(lat, lon) : altitude du terrain ou null. Renvoie le décalage retiré (m).
+ */
+export function seaLevel(F, ground) {
+  const P = F.fixes, n = P.length, still = (a, b) => {
+    const d = [];
+    for (let k = a; k < b; k++) { const q = P[Math.min(n - 1, k + 4)], p = P[Math.max(0, k - 4)], g = ground(P[k].lat, P[k].lon); if (g != null && Math.hypot(east(p, q), north(p, q)) / Math.max(1, q.t - p.t) < 3) d.push(P[k].alt - g); }
+    return d.length > 3 ? d.sort((x, y) => x - y)[d.length >> 1] : null;
+  };
+  const m = Math.floor(n * 0.15), o = [still(0, m), still(n - m, n)].filter(x => x != null && Math.abs(x) < 130), c = o.length === 2 ? (o[0] + o[1]) / 2 : o.length ? o[0] : 50;
+  for (const f of P) f.alt -= c;
+  return c;
 }
 /** Heure locale (France) décimale d'un instant UTC du jour date (t en s depuis 0 h UTC). */
 export function localHour(date, t) {
