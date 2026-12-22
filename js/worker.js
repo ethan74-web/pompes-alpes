@@ -16,7 +16,7 @@ self.onmessage = e => handle(e.data).catch(err => post({ type: e.data.type === "
 // ---------------------------------------------------------------- calcul parallèle des heures
 // Fils annexes (helper.js) : chacun charge le relief et calcule des heures entières ; sans eux, calcul ici même.
 const pool = { helpers: [], W: null, queue: [], next: 0, jobs: new Map() };
-async function initPool() {
+async function initPool(region) {
   const hw = self.navigator.hardwareConcurrency || 2, mem = self.navigator.deviceMemory || 8;
   const n = Math.max(0, Math.min(mem <= 4 ? 1 : 3, hw - 1));
   const ready = [];
@@ -34,7 +34,7 @@ async function initPool() {
         };
         h.onerror = () => ok();
       }));
-      h.postMessage({ type: "init", base: DATA });
+      h.postMessage({ type: "init", base: DATA, region });
     } catch (e) { /* fils imbriqués non pris en charge : calcul sur place */ }
   }
   await Promise.race([Promise.all(ready), new Promise(ok => setTimeout(ok, 20000))]);
@@ -61,8 +61,8 @@ function cancelQueued() { for (const j of pool.queue) j.ko(new Error("annulé"))
 
 async function handle(m) {
   if (m.type === "init") {
-    T = await loadTerrain(DATA);
-    await initPool();
+    T = await loadTerrain(DATA, m.region || null);
+    await initPool(m.region || null);
     post({ type: "ready", meta: T.meta, threads: pool.helpers.length });
   } else if (m.type === "day") await day(m);
   else if (m.type === "render") render(m);

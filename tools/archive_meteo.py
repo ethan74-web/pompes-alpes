@@ -3,7 +3,8 @@
 
 Garde : juin à septembre de l'année en cours et de la précédente, plus les 92 derniers jours.
 Une journée n'est stockée que si elle est sèche (pluie moyenne sur la zone, de 9 h à 19 h, inférieure à 1 mm).
-Heures stockées : 7 h à 21 h (heure de Paris). Format : entiers 16 bits petit-boutiste, [altitudes][variable][point][heure],
+Heures stockées : 7 h à 21 h en UTC+1 toute l'année (« utc » dans l'index ; le site en déduit l'heure de Paris). Open-Meteo
+étiquette les heures avec le décalage du jour où on l'interroge : on demande donc un fuseau fixe. Format : entiers 16 bits petit-boutiste, [altitudes][variable][point][heure],
 valeur = entier x échelle, -32768 = absent. Index : data/meteo/index.json.
 Les journées pluvieuses sont simplement chargées en direct depuis Open-Meteo par le site.
 
@@ -55,7 +56,7 @@ def scale(name):
 
 
 def points():
-    meta = json.load(open(os.path.join(SITE, "data", "meta.json"), encoding="utf-8"))
+    meta = json.load(open(os.path.join(SITE, "data", "meta.json"), encoding="utf-8"))["lattice0"]      # treillis de la zone d'origine
     pts = []
     for gy in range(NG):
         for gx in range(NG):
@@ -88,7 +89,7 @@ def wanted(today):
 def fetch(pts, start, end, host):
     q = urllib.parse.urlencode({
         "latitude": ",".join(f"{la:.4f}" for la, lo in pts), "longitude": ",".join(f"{lo:.4f}" for la, lo in pts),
-        "elevation": ",".join("nan" for _ in pts), "hourly": ",".join(VARS), "models": MODEL, "timezone": "Europe/Paris",
+        "elevation": ",".join("nan" for _ in pts), "hourly": ",".join(VARS), "models": MODEL, "timezone": "Etc/GMT-1",
         "wind_speed_unit": "ms", "start_date": start.isoformat(), "end_date": end.isoformat()})
     for k in range(4):
         try:
@@ -153,7 +154,7 @@ def main():
     try:
         grab(blocks[:args.budget], pts, sc, stored, checked, recent, flights)
     finally:
-        index = {"model": MODEL, "ng": NG, "h0": H0, "h1": H1, "vars": VARS, "scale": [float(s) for s in sc],
+        index = {"model": MODEL, "utc": 3600, "ng": NG, "h0": H0, "h1": H1, "vars": VARS, "scale": [float(s) for s in sc],
                  "days": sorted([d, o] for d, o in stored.items()), "wet": sorted(checked),
                  "updated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes")}
         json.dump(index, open(ipath, "w"), separators=(",", ":"))

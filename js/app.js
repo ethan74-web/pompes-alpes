@@ -2,10 +2,11 @@
 // alimentation des pompes, choix et comparaison des modèles météo.
 import { SCALES, css } from "./scales.js";
 import { addDays, isoDate, MODELS, DEFAULT_MODEL, fetchEnsemble } from "./weather.js";
+import { loadReal, realNear } from "./reels.js";
 import { drawBank, drawProfile, pause3D, pumpText, showPump3D } from "./pump3d.js";
 import { GLIDERS } from "./model.js";
 import { compareFlight, findThermals, flightStats, localHour, parseIGC } from "./igc.js";
-import { openReplay3D, pauseReplay3D, setFollow, setReplaySpots, updateReplay3D } from "./replay3d.js";
+import { openReplay3D, pauseReplay3D, setFollow, setReplayMates, setReplaySpots, updateReplay3D } from "./replay3d.js";
 
 const $ = id => document.getElementById(id);
 const H0 = 7, H1 = 21;
@@ -20,8 +21,9 @@ const st = { meta: null, date: null, hour: 14, layer: "climb", hours: new Map(),
   week: null, wanted: null, deferred: false, done: false, source: "", model: DEFAULT_MODEL, cmp: null, cmpToken: 0, feed: null };
 if (MODELS.some(m => m.id === store.get("model"))) st.model = store.get("model");
 let map, bounds, fieldLayer, windLayer, spotsLayer, namesLayer, feedLayer, baseLayers, canvas, ctx, wcanvas, wctx, worker, spotRenderer, flightLayer, liveLayer;
+const PHONE = "(max-width: 860px), (orientation: landscape) and (max-height: 500px)";     // mêmes conditions que style.css
 window.__pompes = st;                       // accès pour le débogage dans la console
-window.__feed = (i, j) => askPoint(L.latLng(...cellCenter(i, j)), false, true);
+window.__feed = (i, j) => askPoint(L.latLng(...cellCenter(i, j)), false, true, true);
 
 // calque Leaflet qui affiche directement un <canvas> (pas de réencodage d'image à chaque heure)
 const CanvasOverlay = L.ImageOverlay.extend({
@@ -58,18 +60,38 @@ async function init() {
   worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
   worker.onmessage = e => onWorker(e.data);
   worker.onerror = e => setStatus("Erreur du calcul : " + (e.message || "navigateur trop ancien ?"), true);
-  worker.postMessage({ type: "init" });
+  // téléphone : on ne calcule que ~90 km autour du terrain choisi (quatre fois moins de mémoire et d'attente)
+  const phone = matchMedia(PHONE).matches || (navigator.deviceMemory || 8) < 4;
+  const zone = store.get("zone") || (phone ? "terrain" : "tout");
+  st.zone = zone; $("zone").value = zone;
+  let region = null;
+  if (zone === "terrain") {
+    const places = (await (await fetch("data/meta.json", { cache: "no-cache" })).json()).places.filter(p => p.kind === "field");
+    const f = places.find(p => p.name === store.get("field")) || places.find(p => /Challes/.test(p.name)) || places[0];
+    region = { lat: f.lat, lon: f.lon, size: 90000 };
+  }
+  $("zone").addEventListener("change", e => { store.set("zone", e.target.value); reloadAt(); });
+  worker.postMessage({ type: "init", region });
+}
+/** Recharge la page au même jour (changement de zone de calcul). */
+function reloadAt() {
+  const u = new URL(location.href);
+  if (st.date) u.searchParams.set("date", st.date);
+  u.searchParams.delete("vol");
+  location.replace(u);
 }
 
 function onReady(meta) {
   st.meta = meta;
   $("mapLoading")?.remove();
   bounds = [[meta.south, meta.west], [meta.north, meta.east]];
-  map = L.map("map", { zoomSnap: 0.25, minZoom: 8, maxZoom: 14, maxBounds: L.latLngBounds(bounds).pad(0.3) });
+  const full = [[meta.full.south, meta.full.west], [meta.full.north, meta.full.east]];
+  loadReal(meta).then(r => { st.real = r; });
+  map = L.map("map", { zoomSnap: 0.25, minZoom: 8, maxZoom: 14, maxBounds: L.latLngBounds(full).pad(0.3) });
   map.fitBounds(bounds);
   window.__map = map;
   baseLayers = {
-    relief: L.imageOverlay("data/relief.jpg" + (meta.dataVersion ? "?v=" + meta.dataVersion : ""), bounds, { attribution: "Relief SRTM (NASA)" }),
+    relief: L.imageOverlay("data/relief.jpg" + (meta.dataVersion ? "?v=" + meta.dataVersion : ""), full, { attribution: "Relief SRTM (NASA)" }),
     topo: L.tileLayer("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", { maxZoom: 15, attribution: "© OpenStreetMap, SRTM | © OpenTopoMap (CC-BY-SA)" }),
     osm: L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: "© OpenStreetMap" }),
   };
@@ -78,6 +100,7 @@ function onReady(meta) {
   wcanvas = document.createElement("canvas"); wcanvas.width = meta.nx * 2; wcanvas.height = meta.ny * 2; wctx = wcanvas.getContext("2d");
   fieldLayer = new CanvasOverlay(canvas, bounds, { opacity: 0.72, className: "field", interactive: false }).addTo(map);
   windLayer = new CanvasOverlay(wcanvas, bounds, { opacity: 0.9, interactive: false }).addTo(map);
+  if (st.zone === "terrain") L.rectangle(bounds, { color: "#ffffff", weight: 1, opacity: 0.55, dashArray: "6 6", fill: false, interactive: false }).addTo(map);
   feedLayer = L.layerGroup().addTo(map);
   spotRenderer = L.canvas({ padding: 0.3, tolerance: 4 });       // jusqu'à ~1 200 pompes : canvas plutôt que SVG
   spotsLayer = L.layerGroup().addTo(map);
@@ -90,6 +113,13 @@ function onReady(meta) {
   for (const ev of ["mousedown", "wheel", "touchstart"]) $("map").addEventListener(ev, () => { st.touched = true; }, { passive: true });
   new ResizeObserver(() => { map.invalidateSize(); if (!st.touched) map.fitBounds(bounds); }).observe($("map"));
 
+  // téléphone : volets en bas de l'écran
+  $("tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) openTab(b.classList.contains("on") ? null : b.dataset.tab); });
+  $("sheetClose").addEventListener("click", () => { if (st.tab === "point") $("pointClose").click(); openTab(null); });
+  $("mHour").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    st.hour = Math.min(H1, Math.max(H0, st.hour + +b.dataset.d)); $("hour").value = st.hour; stopPlay(); render();
+  });
   $("hour").addEventListener("input", e => { st.hour = +e.target.value; stopPlay(); render(); });
   $("play").addEventListener("click", togglePlay);
   $("layers").addEventListener("click", e => {
@@ -99,14 +129,14 @@ function onReady(meta) {
     render();
   });
   for (const id of ["showSpots", "showWind", "showNames"]) $(id).addEventListener("change", render);
-  const saved = +store.get("minProb");
-  if (saved >= 0 && saved <= 95 && store.get("minProb") != null) $("minProb").value = saved;
+  const saved = +store.get("minFreq");
+  if (saved >= 0 && saved <= 50 && store.get("minFreq") != null) $("minProb").value = saved;
   $("minProbLabel").textContent = $("minProb").value + " %";
-  $("minProb").addEventListener("input", e => { $("minProbLabel").textContent = e.target.value + " %"; store.set("minProb", e.target.value); drawSpots(); });
-  const fsel = $("field"), fields = meta.places.filter(p => p.kind === "field");
+  $("minProb").addEventListener("input", e => { $("minProbLabel").textContent = e.target.value + " %"; store.set("minFreq", e.target.value); drawSpots(); });
+  const fsel = $("field"), fields = meta.allPlaces.filter(p => p.kind === "field");
   for (const f of fields) { const o = document.createElement("option"); o.value = f.name; o.textContent = f.name; fsel.appendChild(o); }
   fsel.value = fields.some(f => f.name === store.get("field")) ? store.get("field") : (fields.find(f => /Challes/.test(f.name)) || fields[0] || {}).name;
-  fsel.addEventListener("change", () => { store.set("field", fsel.value); drawField(); });
+  fsel.addEventListener("change", () => { store.set("field", fsel.value); if (st.zone === "terrain") reloadAt(); else drawField(); });
   $("fieldChart").addEventListener("click", e => {
     const r = e.target.getBoundingClientRect();
     st.hour = Math.min(H1, Math.max(H0, Math.floor(H0 + (e.clientX - r.left) / r.width * (H1 - H0 + 1))));
@@ -161,6 +191,16 @@ function onReady(meta) {
   loadWeek(today);
   setInterval(() => { if (document.visibilityState === "visible" && st.week && st.week.includes(st.date)) loadWeek(isoDate(new Date()), true); }, 3600e3);
 }
+
+/** Volet du téléphone : n'affiche que les sections de l'onglet choisi (sans effet sur grand écran). */
+function openTab(name) {
+  st.tab = name;
+  for (const b of $("tabs").children) b.classList.toggle("on", b.dataset.tab === name);
+  for (const s of $("panel").querySelectorAll("section")) s.classList.toggle("show", s.dataset.tab === name);
+  $("panel").classList.toggle("open", !!name);
+  if (name) $("panel").scrollTop = 0;
+}
+const isPhone = () => matchMedia(PHONE).matches;
 
 function zoomClass() { $("map").classList.toggle("far", map.getZoom() < 10.25); }
 function setStatus(t, err = false) { $("status").textContent = t; $("status").classList.toggle("err", err); }
@@ -263,7 +303,7 @@ function labelDate(d) {
 
 // ---------------------------------------------------------------- rendu
 function render() {
-  $("hourLabel").textContent = st.hour + " h";
+  $("hourLabel").textContent = $("mHourLabel").textContent = st.hour + " h";
   drawDayChart();
   const X = st.hours.get(st.hour);
   if (!X) return;
@@ -364,14 +404,15 @@ function drawSpots() {
     const col = css(SCALES.climb.col(s.vz));
     const [clat, clon] = offset(lat, lon, s.ex, s.ey);
     const zone = overview ? null : L.polygon(ellipse(clat, clon, s.ea, s.eb, s.eang), { ...r, color: col, weight: 1.6, opacity: 0.95, fillColor: col,
-      fillOpacity: 0.10 + 0.30 * s.prob, dashArray: s.prob < 0.5 ? "4 4" : null });
+      fillOpacity: 0.08 + 0.60 * s.prob, dashArray: s.prob < 0.25 ? "4 4" : null });
     const [tlat, tlon] = offset(lat, lon, s.tx, s.ty);
     if (Math.hypot(s.tx, s.ty) > 300) spotsLayer.addLayer(L.polyline([[lat, lon], [tlat, tlon]], { ...r, color: "#0b0d0e", weight: 3.5, opacity: 0.7, interactive: false }));
     if (Math.hypot(s.tx, s.ty) > 300) spotsLayer.addLayer(L.polyline([[lat, lon], [tlat, tlon]], { ...r, color: col, weight: 1.6, interactive: false }));
     const dot = L.circleMarker([lat, lon], { ...r, radius: rf * (3 + 1.2 * Math.min(5, Math.max(0, s.vz))), color: "#0b0d0e", weight: 1.3, fillColor: col, fillOpacity: 1 });
     const w = Math.hypot(s.wu, s.wv);
     const tip = `<b>Pompe : Vz +${fr(Math.max(0, s.vz))} m/s</b> <span class="muted">(95 % : ${fr(Math.max(0, s.vzLo))} à ${fr(s.vzHi)})</span>`
-      + `<br>fiabilité : <b>${pct(s.prob)}</b> <span class="muted">(${s.nSector > 3 ? `${s.rank >= 0.9 ? "parmi les 10 % les plus sûres" : s.rank >= 0.7 ? "parmi les 30 % les plus sûres" : s.rank >= 0.4 ? "dans la moyenne" : "parmi les moins sûres"} des ${s.nSector} pompes du secteur` : "secteur presque vide"})</span>`
+      + `<br>fiabilité : <b>${pct(s.prob)}</b> <span class="muted">(${Math.round(s.prob * 10)} planeur${Math.round(s.prob * 10) > 1 ? "s" : ""} sur 10 passés à côté s'y arrêtent)</span>`
+      + `<br><span class="muted">${s.known < 0.3 ? "secteur peu survolé par la base : calcul seul" : s.hist > 0.7 ? "emplacement souvent utilisé sur les traces" : s.hist > 0.2 ? "emplacement assez utilisé sur les traces" : s.hist > -0.3 ? "emplacement ordinaire sur les traces" : "rarement utilisée alors que des planeurs y passent"}</span>`
       + `<br>plafond ${km(s.ceil)} m <span class="muted">(${km(s.ceilLo)} à ${km(s.ceilHi)})</span> · ${s.cu ? "cumulus" : "thermique bleu"}`
       + `<br>spirale vers ${s.bank}°${s.bank >= 55 ? " : pompe étroite, serrer" : s.bank <= 35 ? " : pompe large" : ""}`
       + `<br>départ vers ${km(s.elev)} m · vent ${Math.round(w * 3.6)} km/h ${du(windFrom(s.wu, s.wv))}`
@@ -526,13 +567,13 @@ function drawFlightList() {
     box.appendChild(b);
   }
 }
-function selectFlight(fl) {
+function selectFlight(fl, keepView = false) {
   st.flight = fl; drawFlightList();
   flightLayer.clearLayers();
   const pts = fl.F.fixes.filter((_, k) => k % 3 === 0).map(f => [f.lat, f.lon]);
   flightLayer.addLayer(L.polyline(pts, { color: "#0b0d0e", weight: 4, opacity: 0.6, interactive: false }));
   flightLayer.addLayer(L.polyline(pts, { color: "#ffffff", weight: 1.8, opacity: 0.9, interactive: false }));
-  map.fitBounds(L.latLngBounds(pts).pad(0.1));
+  if (!keepView) map.fitBounds(L.latLngBounds(pts).pad(0.1));
   const first = fl.th.find(T => T.gain >= 200) || fl.th[0];
   if (first) { st.hour = Math.min(H1, Math.max(H0, Math.round(first.h))); $("hour").value = st.hour; }
   if (st.date === fl.F.date && st.done) showFlight();
@@ -547,7 +588,7 @@ function spotsAt(h) {
 const hm = h => `${Math.floor(h)} h ${String(Math.round((h % 1) * 60)).padStart(2, "0")}`;
 function showFlight() {
   const fl = st.flight;
-  const cmp = compareFlight(fl.F, fl.th, spotsAt), S = flightStats(cmp);
+  const cmp = compareFlight(fl.F, fl.th, spotsAt, T => L.latLngBounds(bounds).contains([T.lat, T.lon])), S = flightStats(cmp);
   fl.cmp = cmp; fl.stats = S;
   // spirales et pompes survolées sur la carte
   for (const l of flightLayer.getLayers().slice(2)) flightLayer.removeLayer(l);
@@ -564,9 +605,10 @@ function showFlight() {
   // bilan
   const out = [`<b>${labelDate(fl.F.date)}</b> : ${fl.th.length} spirales, dont ${fl.th.filter(T => T.gain >= 200).length} avec plus de 200 m de gain.`];
   if (S.n) {
-    out.push(`Vz prévue − Vz moyenne relevée : <b>${S.bias >= 0 ? "+" : "−"}${fr(Math.abs(S.bias))} m/s</b>, erreur type ${fr(S.rms)} m/s (une valeur constante ferait ${fr(S.rmsConst)}), corrélation ${fr(S.corr, 2)}.`);
-    out.push(`Plafond prévu − sommet atteint : ${S.ceilBias >= 0 ? "+" : "−"}${km(Math.abs(S.ceilBias))} m. Pompe prévue à moins de 1 km : ${pct(S.within1)} des spirales ; dans la zone à 95 % : ${pct(S.inside)}.`);
+    out.push(`Vz prévue − vario moyen relevé : <b>${S.bias >= 0 ? "+" : "−"}${fr(Math.abs(S.bias))} m/s</b>, erreur type ${fr(S.rms)} m/s (une valeur constante ferait ${fr(S.rmsConst)}), corrélation ${fr(S.corr, 2)}.`);
+    out.push(`Plafond prévu − sommet atteint : ${S.ceilBias >= 0 ? "+" : "−"}${km(Math.abs(S.ceilBias))} m (${S.n} spirales).`);
   }
+  if (S.nz) out.push(`Emplacement : <b>${pct(S.within1)}</b> des ${S.nz} spirales de la zone ont une pompe prévue à moins de 1 km ; ${pct(S.inside)} sont dans l'ellipse à 95 % de la plus proche.`);
   const bl = S.bins.filter(b => b.n);
   if (bl.length) out.push(`Pompes prévues survolées sous leur plafond, et prises : ` + bl.map(b => `fiabilité ${Math.round(b.lo * 100)}–${Math.min(100, Math.round(b.hi * 100))} % : ${b.used}/${b.n}`).join(" · ") + ".");
   const all = (st.flights || []).filter(f => f.stats && f.stats.n);
@@ -574,6 +616,7 @@ function showFlight() {
     const n = all.reduce((s, f) => s + f.stats.n, 0), w = k => all.reduce((s, f) => s + f.stats[k] * f.stats.n, 0) / n;
     out.push(`<b>Bilan de ${all.length} vols</b> (${n} spirales) : biais ${fr(w("bias"))} m/s, erreur type ${fr(Math.sqrt(all.reduce((s, f) => s + f.stats.rms ** 2 * f.stats.n, 0) / n))} m/s.`);
   }
+  drawMarks();
   $("flightText").innerHTML = out.join("<br>");
   const rows = cmp.rows.filter(r => r.T.gain >= 100);
   $("flightTable").innerHTML = rows.length ? `<table><thead><tr><th>Heure</th><th>Vz relevée</th><th>Vz prévue</th><th>Sommet</th><th>Plafond prévu</th><th>Incl.</th><th>Écart</th></tr></thead><tbody>`
@@ -589,11 +632,26 @@ function showFlight() {
 // Les vols de la base (data/vols/) ou une trace IGC chargée : le planeur avance en accéléré, la carte (ou la vue 3D)
 // montre les pompes prévues à l'heure du rejeu, et le bandeau compare ce que vit le planeur à la prévision.
 const rp = { fl: null, t: 0, t0: 0, t1: 1, k: 0, playing: false, last: 0, three: false, drawn: 0, info: 0, drag: false };
-let rpTrail = null, rpGlider = null, elevP = null;
+const MATE = ["#38bdf8", "#facc15", "#f472b6", "#a3e635", "#c4b5fd", "#fb923c"];      // autres planeurs du même jour
+let rpTrail = null, rpGlider = null, rpMates = null, elevP = null;
 const D2R = Math.PI / 180;
 
 function initReplay() {
   rpTrail = L.layerGroup().addTo(map);
+  rpMates = L.layerGroup().addTo(map);
+  if (store.get("mates") === "0") $("rpMates").checked = false;
+  $("rpMates").addEventListener("change", e => { store.set("mates", e.target.checked ? "1" : "0"); if (rp.fl) loadMates(rp.fl); });
+  $("rpMateList").addEventListener("click", e => {
+    const b = e.target.closest("button"); if (!b) return;
+    const v = st.base.vols.find(v => v.id === +b.dataset.id);
+    if (v) loadBaseFlight(v, rp.t);
+  });
+  $("rpMarks").addEventListener("click", e => {
+    if (!rp.fl) return;
+    const r = e.target.getBoundingClientRect();
+    rp.t = rp.t0 + (e.clientX - r.left) / r.width * (rp.t1 - rp.t0); drawReplay(true);
+  });
+  new ResizeObserver(() => drawMarks()).observe($("rpMarks"));
   $("rpPlay").addEventListener("click", () => {
     if (!rp.fl) return;
     if (!rp.playing && rp.t >= rp.t1 - 1) rp.t = rp.t0;
@@ -658,21 +716,93 @@ function decodeTrack(buf, date) {
   return { date, fixes };
 }
 
-async function loadBaseFlight(v) {
+/** Trace d'un vol de la base, avec ses spirales (gardée en mémoire). */
+async function fetchFlight(v) {
+  st.baseCache = st.baseCache || new Map();
+  if (st.baseCache.has(v.id)) return st.baseCache.get(v.id);
+  const r = await fetch(`data/vols/${v.id}.bin`);
+  if (!r.ok) throw new Error(r.status);
+  const F = decodeTrack(await r.arrayBuffer(), v.date), p = st.base.pilotes.find(p => p.p === v.p);
+  const fl = { name: `${p ? p.nom : "pilote"} · ${v.planeur}`, who: p ? p.nom : "?", F, th: findThermals(F), baseId: v.id };
+  st.baseCache.set(v.id, fl);
+  return fl;
+}
+/** Autres planeurs de la base en vol le même jour, montrés pendant le rejeu. */
+async function loadMates(fl) {
+  fl.mates = [];
+  rpMates.clearLayers(); $("rpMateList").innerHTML = "";
+  if ($("rpMates").checked && st.base) {
+    const L0 = st.base.vols.filter(v => v.date === fl.F.date && v.id !== fl.baseId).slice(0, MATE.length);
+    const got = await Promise.all(L0.map(v => fetchFlight(v).catch(() => null)));
+    if (rp.fl !== fl) return;
+    fl.mates = got.filter(Boolean).map((m, q) => {
+      const col = MATE[q], mk = L.marker([0, 0], { keyboard: false, zIndexOffset: 1500, icon: L.divIcon({ className: "mate-ico", iconSize: [26, 26], iconAnchor: [13, 13],
+        html: `<svg width="26" height="26" viewBox="-17 -17 34 34"><g stroke="#0b0d0e" stroke-width="2.6" stroke-linejoin="round" paint-order="stroke" fill="${col}"><path d="M-15 -1.5 L15 -1.5 L15 1 L-15 1 Z"/><path d="M-1.3 -9 L1.3 -9 L1 13 L-1 13 Z"/><path d="M-5 11 L5 11 L5 13 L-5 13 Z"/></g></svg><span style="color:${col}">${m.who}</span>` }) });
+      mk.on("click", () => { const v = st.base.vols.find(v => v.id === m.baseId); if (v) loadBaseFlight(v, rp.t); });
+      m.kin = m.kin || flightKinematics(m.F);
+      return { fl: m, col, mk, k: 0 };
+    });
+    $("rpMateList").innerHTML = fl.mates.map(m => `<button type="button" data-id="${m.fl.baseId}" title="Suivre ce planeur"><i style="background:${m.col}"></i>${m.fl.who}</button>`).join("");
+  }
+  $("rpMateList").hidden = !fl.mates.length;
+  drawReplay(true);
+}
+/** Position des autres planeurs à l'instant t : [{ m, lat, lon, alt, vz, k }]. */
+function matesAt(fl, t) {
+  const out = [];
+  for (const m of fl.mates || []) {
+    const P = m.fl.F.fixes, n = P.length;
+    if (t < P[0].t || t > P[n - 1].t) { m.k = 0; continue; }
+    let k = Math.min(m.k, n - 2);
+    while (k > 0 && P[k].t > t) k--;
+    while (k < n - 2 && P[k + 1].t <= t) k++;
+    m.k = k;
+    const a = P[k], b = P[k + 1], f = Math.max(0, Math.min(1, (t - a.t) / Math.max(1, b.t - a.t)));
+    out.push({ m, k, lat: a.lat + (b.lat - a.lat) * f, lon: a.lon + (b.lon - a.lon) * f, alt: a.alt + (b.alt - a.alt) * f, vz: m.fl.kin.vz[k], hd: m.fl.kin.hd[k], bank: m.fl.kin.bank[k] });
+  }
+  return out;
+}
+
+/** Repères sous le curseur : spirales (vert : pompe prévue à moins de 1 km ; orange : non prévue) et pompes survolées sans spiraler. */
+function drawMarks() {
+  const c = $("rpMarks"), fl = rp.fl, w = c.clientWidth;
+  if (!fl || !w) return;
+  const d = Math.min(2, devicePixelRatio || 1); c.width = w * d; c.height = 12 * d;
+  const g = c.getContext("2d"), x = t => (t - rp.t0) / Math.max(1, rp.t1 - rp.t0) * w; g.scale(d, d);
+  g.fillStyle = "rgba(255,255,255,.08)"; g.fillRect(0, 0, w, 12);
+  if (fl.cmp) for (const p of fl.cmp.passed) if (!p.used) { g.fillStyle = "rgba(251,191,36,.55)"; g.fillRect(x(p.t) - 0.5, 8, 1.5, 4); }
+  for (const T of fl.th) {
+    if (T.gain < 100) continue;
+    const r = fl.cmp && fl.cmp.rows.find(r => r.T === T);
+    g.fillStyle = !r || !r.s ? "#94a3b8" : r.d < 1000 ? "#2dd4a7" : "#f97316";
+    g.fillRect(x(T.t0), 0, Math.max(2, x(T.t1) - x(T.t0)), 7);
+  }
+}
+/** Bilan du vol jusqu'à l'instant t. */
+function tally(fl, t) {
+  if (!fl.cmp) return "";
+  const R = fl.cmp.rows.filter(r => r.s && r.T.gain >= 100 && r.T.t1 <= t), ok = R.filter(r => r.d < 1000), P = fl.cmp.passed.filter(p => !p.used && p.t <= t);
+  if (!R.length && !P.length) return "";
+  const e = R.length ? R.reduce((s, r) => s + Math.max(0, r.s.vz) - r.T.avg, 0) / R.length : 0;
+  return `Bilan : <b>${R.length}</b> spirale${R.length > 1 ? "s" : ""}, <span class="ok">${ok.length} à moins de 1 km d'une pompe prévue</span>, <span class="ko">${R.length - ok.length} ailleurs</span>`
+    + `${R.length ? ` · Vz prévue ${sgn(e)} m/s en moyenne` : ""} · <span class="pass">${P.length} pompes survolées sans spiraler</span>`;
+}
+
+async function loadBaseFlight(v, at = null) {
   st.flights = st.flights || [];
   let fl = st.flights.find(f => f.baseId === v.id);
+  rp.at = at;
   if (!fl) {
     setStatus("Chargement de la trace…");
     try {
-      const r = await fetch(`data/vols/${v.id}.bin`);
-      if (!r.ok) throw new Error(r.status);
-      const F = decodeTrack(await r.arrayBuffer(), v.date);
-      const p = st.base.pilotes.find(p => p.p === v.p);
-      fl = { name: `${p ? p.nom : "pilote"} · ${v.planeur}`, F, th: findThermals(F), baseId: v.id };
+      fl = await fetchFlight(v);
     } catch (e) { setStatus("Trace indisponible : " + e.message, true); return; }
     st.flights.push(fl);
+    if (st.done) setStatus(`${st.source} · ${modelName(st.model)} · ${labelDate(st.date)}`);
   }
-  selectFlight(fl);
+  if ($("volPilot").value !== v.p) { $("volPilot").value = v.p; $("volPilot").dispatchEvent(new Event("change")); }
+  $("volSel").value = String(v.id);
+  selectFlight(fl, at != null);
 }
 
 /** Grandeurs de chaque point : Vz sur ±10 s, vitesse sol sur ±6 s, cap, inclinaison déduite du taux de virage. */
@@ -712,7 +842,7 @@ function ensureElev() {
   return elevP;
 }
 function groundAt(lat, lon) {
-  const m = st.meta, E = st.elev;
+  const m = st.meta.full, E = st.elev;
   if (!E) return null;
   const i = Math.floor((lon - m.west) / (m.east - m.west) * m.nx), j = Math.floor((m.north - lat) / (m.north - m.south) * m.ny);
   return i < 0 || j < 0 || i >= m.nx || j >= m.ny ? null : E[j * m.nx + i];
@@ -726,8 +856,11 @@ function prepReplay(fl) {
   // départ : un peu avant la première spirale avec du gain (le remorquage ou le treuil passent vite)
   const first = fl.th.find(T => T.gain >= 200);
   rp.t = first ? Math.max(rp.t0, first.t0 - 120) : rp.t0;
+  if (rp.at != null) { rp.t = Math.min(rp.t1, Math.max(rp.t0, rp.at)); rp.at = null; }
+  drawMarks(); loadMates(fl);
   $("rpPlay").textContent = "▶";
-  $("replayBar").hidden = false;
+  $("replayBar").hidden = false; $("mapWrap").classList.add("replaying");
+  if (isPhone()) openTab(null);
   if (!rpGlider) rpGlider = L.marker(map.getCenter(), { interactive: false, keyboard: false, zIndexOffset: 2000,
     icon: L.divIcon({ className: "glider-ico", iconSize: [40, 40], iconAnchor: [20, 20],
       html: `<svg width="40" height="40" viewBox="-17 -17 34 34" style="filter:drop-shadow(0 0 2px #000)"><g stroke="#0b0d0e" stroke-width="2.2" stroke-linejoin="round" paint-order="stroke" fill="#ffffff"><path d="M-15 -1.5 L15 -1.5 L15 1 L-15 1 Z"/><path d="M-1.3 -9 L1.3 -9 L1 13 L-1 13 Z"/><path d="M-5 11 L5 11 L5 13 L-5 13 Z"/></g></svg>` }) });
@@ -739,9 +872,10 @@ function prepReplay(fl) {
 
 function stopReplay() {
   rp.fl = null; rp.playing = false;
-  $("replayBar").hidden = true;
+  $("replayBar").hidden = true; $("mapWrap").classList.remove("replaying");
   if (rp.three) toggle3D(false);
   if (rpTrail) rpTrail.clearLayers();
+  if (rpMates) rpMates.clearLayers();
   if (rpGlider) rpGlider.remove();
 }
 
@@ -755,7 +889,7 @@ async function toggle3D(on) {
   if (!E) { setStatus("Relief indisponible pour la 3D", true); return; }
   st.elev = E;
   try {
-    await openReplay3D($("view3d"), { meta: st.meta, elev: E, F: rp.fl.F, vz: rp.fl.kin.vz });
+    await openReplay3D($("view3d"), { meta: st.meta.full, elev: E, F: rp.fl.F, vz: rp.fl.kin.vz });
     setFollow($("rpFollow").checked);
   } catch (e) { setStatus("Vue 3D impossible : " + e.message, true); return; }
   drawReplay(true);
@@ -806,19 +940,32 @@ function drawReplay(force = false) {
       map.panInside(ll, { paddingTopLeft: m, paddingBottomRight: [m[0], m[1] + bar], animate: true, duration: 0.6 });
     }
   }
+  const mates = matesAt(fl, rp.t);
+  if (!rp.three) for (const m of fl.mates || []) {
+    const x = mates.find(x => x.m === m);
+    if (!x) { rpMates.removeLayer(m.mk); continue; }
+    m.mk.setLatLng([x.lat, x.lon]);
+    if (!rpMates.hasLayer(m.mk)) rpMates.addLayer(m.mk);
+    const e = m.mk.getElement();
+    if (e && e.firstChild) e.firstChild.style.transform = `rotate(${x.hd / D2R}deg)`;
+  }
   if (rp.three) {
     updateReplay3D(k, frac, hd, bank);
+    setReplayMates(mates.map(x => ({ lat: x.lat, lon: x.lon, alt: x.alt, hd: x.hd, bank: x.bank, col: x.m.col, name: x.m.fl.who })));
     setReplaySpots(st.date === fl.F.date ? spotsAt(st.hour) : null, +$("minProb").value / 100, `${st.token}:${st.hour}:${$("minProb").value}`);
   }
-  if (force || now - rp.info > 200) { rp.info = now; replayInfo(fl, k, lat, lon, alt); }
+  if (force || now - rp.info > 200) { rp.info = now; replayInfo(fl, k, lat, lon, alt, mates); }
 }
 
-function replayInfo(fl, k, lat, lon, alt) {
+function replayInfo(fl, k, lat, lon, alt, mates = []) {
   const K = fl.kin, gr = groundAt(lat, lon), out = [];
   out.push(`<b>${km(alt)} m</b>${gr != null ? ` (${km(Math.max(0, alt - gr))} m sol)` : ""} · vario <b>${sgn(K.vz[k])}</b> m/s · ${Math.round(K.gs[k] * 3.6)} km/h sol`);
+  // autres planeurs : celui qui monte le mieux à moins de 15 km
+  const near = mates.map(x => ({ x, d: Math.hypot((x.lon - lon) * 111320 * Math.cos(lat * D2R), (x.lat - lat) * 111320) })).filter(o => o.d < 15000 && o.x.vz > 0.5).sort((p, q) => q.x.vz - p.x.vz)[0];
+  const others = near ? `<span style="color:${near.x.m.col}">${near.x.m.fl.who}</span> monte à ${sgn(near.x.vz)} m/s, à ${fr(near.d / 1000)} km ${vers((Math.atan2((near.x.lon - lon) * Math.cos(lat * D2R), near.x.lat - lat) / D2R + 360) % 360)} (${km(near.x.alt)} m)` : "";
   if (st.date !== fl.F.date) { out.push(`<span class="muted">La carte montre un autre jour que le vol.</span>`); $("rpInfo").innerHTML = out.join("<br>"); return; }
   if (!st.hours.has(st.hour)) { out.push(`<span class="muted">Prévision du jour en cours de calcul…</span>`); $("rpInfo").innerHTML = out.join("<br>"); return; }
-  if (!L.latLngBounds(bounds).contains([lat, lon])) { out.push(`<span class="muted">Hors de la zone de prévision.</span>`); $("rpInfo").innerHTML = out.join("<br>"); return; }
+  if (!L.latLngBounds(bounds).contains([lat, lon])) { out.push(`<span class="muted">Hors de la zone de prévision${st.zone === "terrain" ? " réduite (Carte → Zone calculée pour l'étendre)" : ""}.</span>`); $("rpInfo").innerHTML = out.join("<br>"); return; }
   const T = fl.th.find(T => rp.t >= T.t0 && rp.t <= T.t1);
   const S = (spotsAt(st.hour) || []).filter(s => s.prob >= +$("minProb").value / 100 && s.vz >= 0.3);
   // pompe prévue la plus proche (centre de la zone où on la trouve)
@@ -835,6 +982,8 @@ function replayInfo(fl, k, lat, lon, alt) {
       + (best && bd < 2500 ? ` · <span class="pred">prévu ${where} : ${pred}</span>` : ` · <span class="muted">aucune pompe prévue à moins de 2,5 km</span>`));
   } else if (best && bd < 10000) out.push(`Pompe prévue la plus proche ${where} : <span class="pred">${pred}</span>`);
   else out.push(`<span class="muted">Aucune pompe prévue à moins de 10 km au-dessus du seuil de fiabilité.</span>`);
+  if (others) out.push(others);
+  const bilan = tally(fl, rp.t); if (bilan) out.push(bilan);
   $("rpInfo").innerHTML = out.join("<br>");
 }
 
@@ -883,12 +1032,12 @@ function drawField() {
     const w10 = Math.hypot(...F.w10), w15 = Math.hypot(...F.w15), out = [];
     out.push(`<b>${short} à ${st.hour} h</b>`);
     if (F.best) out.push(`${where(F.best, "Meilleure pompe")} : <b>+${fr(Math.max(0, F.best.vz))} m/s</b>, plafond ${km(F.best.ceil)} m, fiabilité ${pct(F.best.prob)}.`);
-    else out.push("Pas de pompe sûre à moins de 10 km.");
+    else out.push("Pas de pompe assez sûre à moins de 10 km.");
     if (F.low) out.push(`${where(F.low, "Première pompe basse")} : +${fr(Math.max(0, F.low.vz))} m/s, départ vers ${km(F.low.elev)} m, ${F.low.bank}°.`);
     out.push(`Vent au sol ${Math.round(w10 * 3.6)} km/h ${w10 > 0.5 ? du(dirFrom(...F.w10)) : ""} ; vers 1 500 m ${Math.round(w15 * 3.6)} km/h ${w15 > 0.5 ? du(dirFrom(...F.w15)) : ""}.`);
     const ok = [];
     for (let h = H0; h <= H1; h++) { const G = get(h); if (G && G.best && G.best.vz >= 1.5) ok.push(h); }
-    if (ok.length) out.push(`Thermiques exploitables près du terrain de <b>${ok[0]} h à ${ok[ok.length - 1] + 1} h</b> (pompe ≥ 1,5 m/s, fiabilité ≥ 40 %, à moins de 10 km).`);
+    if (ok.length) out.push(`Thermiques exploitables près du terrain de <b>${ok[0]} h à ${ok[ok.length - 1] + 1} h</b> (pompe ≥ 1,5 m/s à moins de 10 km).`);
     $("fieldText").innerHTML = out.join(" ");
   }
   const c = $("fieldChart"), g = c.getContext("2d"), Wc = c.width, Hc = c.height, cs = getComputedStyle(document.documentElement);
@@ -900,7 +1049,7 @@ function drawField() {
     if (h === st.hour) { g.fillStyle = "rgba(249,115,22,.16)"; g.fillRect(x, 0, bw, Hc); }
     if (G && G.best) {
       const v = Math.max(0, G.best.vz), hh = Math.min(1, v / vmax) * (base - 30);
-      g.fillStyle = css(SCALES.climb.col(v)); g.globalAlpha = 0.35 + 0.65 * G.best.prob;
+      g.fillStyle = css(SCALES.climb.col(v)); g.globalAlpha = 0.35 + 0.65 * Math.min(1, 2 * G.best.prob);
       g.beginPath(); g.roundRect(x + 6, base - Math.max(2, hh), bw - 12, Math.max(2, hh), [4, 4, 0, 0]); g.fill(); g.globalAlpha = 1;
     }
     if (G && G.low) {
@@ -921,7 +1070,7 @@ function drawLegend() {
   const fmt = v => st.layer === "climb" || st.layer === "conv" || st.layer === "wave" || st.layer === "ridge" ? fr(v, v % 1 ? (v * 4 % 1 ? 2 : 1) : 0) : String(v);
   $("legend").innerHTML = `<div class="cap">${sc.cap}</div><div class="bar" style="background:linear-gradient(90deg,${stops.join(",")})"></div>
     <div class="ticks">${t.map(v => `<span>${fmt(v)}</span>`).join("")}</div>
-    <div class="spots"><span class="ell"></span> pompe : zone où la trouver à 95 % (pleine si fiabilité ≥ 50 %, tiretée sinon ; affichée au zoom)
+    <div class="spots"><span class="ell"></span> pompe : zone où la trouver à 95 % (pleine si fiabilité ≥ 25 %, tiretée sinon ; affichée au zoom)
     · point : départ au sol · trait : dérive jusqu'au plafond · flèches blanches : vent dans la couche convective ; au zoom, flèches vertes : air près du relief (brises + vent)</div>`;
 }
 
@@ -958,7 +1107,7 @@ function writeSummary(s) {
   } else {
     const rng = s.ceilHi - s.ceilLo >= 200 ? `<b>${km(s.ceilLo)} m</b> sur les premiers reliefs à <b>${km(s.ceilHi)} m</b> sur les plus hauts` : `vers <b>${km(s.ceilHi)} m</b>`;
     const sky = s.cuFrac > 0.6 ? `cumulus, base de ${rng}` : s.cuFrac > 0.2 ? `quelques cumulus, plafond de ${rng}` : `thermiques bleus, plafond de ${rng}`;
-    $("summary").innerHTML = `<b>${s.nSpots} pompes</b> fiables à plus de 50 % · vario moyen <b>+${fr(s.spotClimb)} m/s</b> dans les meilleures · ${sky}`;
+    $("summary").innerHTML = `<b>${s.nSpots} pompes</b> où un planeur sur trois s'arrête · vario moyen <b>+${fr(s.spotClimb)} m/s</b> dans les meilleures · ${sky}`;
   }
   const fl = [];
   if (s.rain > 0.3) fl.push("averses prévues");
@@ -966,8 +1115,8 @@ function writeSummary(s) {
   if (s.wind10 > 7) fl.push(`vent soutenu au sol (${Math.round(s.wind10 * 3.6)} km/h)`);
   if (s.cloud > 75 && s.spotClimb >= 0.3) fl.push("ciel très nuageux : pompes irrégulières");
   if (s.snowLine < 2600) fl.push(`neige au-dessus de ${km(s.snowLine)} m environ`);
-  if (s.over && s.over.level === 2) fl.push(`cumulus très épais (${km(s.over.depth)} m) : congestus, averses ou orages probables`);
-  else if (s.over && s.over.level === 1) fl.push(`cumulus épais (${km(s.over.depth)} m) : étalements ou surdéveloppements possibles`);
+  if (s.over && s.over.level === 2) fl.push(`${s.over.depth > 3500 ? `cumulus très épais (${km(s.over.depth)} m)` : "air très instable"} : congestus, averses ou orages probables`);
+  else if (s.over && s.over.level === 1 && (s.over.depth > 2200 || s.cape <= 800)) fl.push(`${s.over.depth > 2200 ? `cumulus épais (${km(s.over.depth)} m)` : `air assez instable (CAPE ${Math.round(s.cape)} J/kg)`} : étalements ou surdéveloppements possibles`);
   if (s.wave && s.wave.idx > 0.25) fl.push(`onde ${s.wave.idx > 0.6 ? "probable" : "possible"} : vent ${Math.round(s.wave.u * 3.6)} km/h ${du(s.wave.dir)} vers ${km(s.wave.z || 3000)} m, air stable, longueur d'onde ~${fr(s.wave.lambda / 1000)} km${s.wave.trapped ? ", ondes en série" : ""} (calque Onde)`);
   if (s.wave && s.wave.foehn) fl.push("foehn du sud probable : rafales et rotors dans les vallées");
   if (s.ridge && s.ridge.dyn >= 5) fl.push(`vol de pente dynamique : jusqu'à ${fr(s.ridge.dynBest)} m/s le long des pentes au vent, ${s.ridge.dyn} km² à plus de 0,5 m/s (calque Pente)`);
@@ -988,6 +1137,7 @@ function askPoint(latlng, keep = false, feed = false, pump = false) {
   if (!feed) clearFeed();
   if (!pump) { st.pumpData = null; $("open3d").hidden = true; }
   $("pointBox").hidden = false;
+  if (!keep && isPhone()) openTab("point");
   if (!keep) $("pointText").textContent = feed ? "Calcul de l'alimentation de la pompe…" : "Calcul…";
   worker.postMessage({ type: "point", token: st.token, h: st.hour, i, j, feed, pump });
 }
@@ -1010,7 +1160,7 @@ function showPoint(D) {
     + ` · sans soleil, il faudrait ~${D.ridge.umin} km/h de vent face à la pente (vent du modèle à la crête + 300 m)`;
   if (D.feed) drawFeed(D.feed); else $("feedBox").hidden = true;
   drawEmagram(D);
-  if (!st.keep) $("pointBox").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  if (!st.keep && !isPhone()) $("pointBox").scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
 // ---------------------------------------------------------------- pompe en 3D
@@ -1020,10 +1170,11 @@ function open3D() {
   const P = X.P;
   $("pumpWin").hidden = false;
   $("pumpTitle").textContent = `Pompe à ${km(P.z0)} m · ${labelDate(st.date)} · ${X.hour} h`;
-  $("pumpText").innerHTML = pumpText(P);
+  const [plat, plon] = cellCenter(P.i, P.j), real = realNear(st.real, plat, plon, 1200);
+  $("pumpText").innerHTML = pumpText(P, real);
   drawProfile($("pumpProfile"), P);
   drawBank($("pumpBank"), P);
-  showPump3D($("pump3d"), P, X.feed).catch(e => { $("pump3d").innerHTML = `<p class="hint" style="padding:12px">Vue 3D indisponible : ${e.message}</p>`; });
+  showPump3D($("pump3d"), P, X.feed, real).catch(e => { $("pump3d").innerHTML = `<p class="hint" style="padding:12px">Vue 3D indisponible : ${e.message}</p>`; });
 }
 function close3D() { $("pumpWin").hidden = true; pause3D(); }
 

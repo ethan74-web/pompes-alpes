@@ -1,5 +1,5 @@
-// Fenêtre « la pompe en 3D » : relief autour du départ, colonne du thermique (cœur, bord, descendance), spirale
-// conseillée, air qui la nourrit ; profils de vitesse selon l'altitude et Vz selon l'inclinaison.
+// Fenêtre « la pompe en 3D » : relief autour du départ, colonne d'une pompe moyenne (forme relevée dans les spirales),
+// spirales réelles d'autres jours au même endroit, zones où la trouver, spirale conseillée, air qui la nourrit ; profils de vitesse selon l'altitude et Vz selon l'inclinaison.
 // three.js n'est chargé qu'à la première ouverture.
 import { SCALES, css } from "./scales.js";
 
@@ -65,15 +65,18 @@ function placeLabels() {
 }
 export function pause3D() { if (R) R.on = false; }
 
-/** Construit la scène pour la pompe P (worker : pumpStructure) ; feed : trajets d'alimentation éventuels. */
-export async function showPump3D(el, P, feed) {
+/**
+ * Construit la scène pour la pompe P (worker : pumpStructure) ; feed : trajets d'alimentation éventuels ;
+ * real : spirales relevées autour, sur d'autres vols [{ x, y, x1, y1 (m, est et nord), base, top, vz, r }].
+ */
+export async function showPump3D(el, P, feed, real = []) {
   const THREE = await three();
   if (!R) setup(THREE, el);
   R.on = true;
   for (const L of R.labels) L.el.remove();
   R.labels = [];
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0b0d0e);
+  scene.background = new THREE.Color(0x10161b);
   scene.add(new THREE.HemisphereLight(0xe8eef8, 0x3a352b, 0.85));
   const sun = new THREE.DirectionalLight(0xffffff, 0.75); sun.position.set(-0.5, 1, 0.8); scene.add(sun);
   let base = 1e9;
@@ -101,9 +104,10 @@ export async function showPump3D(el, P, feed) {
     if (ii < 0 || jj < 0 || ii >= P.w || jj >= P.h) return null;
     return Y(P.elev[jj * P.w + ii]);
   };
-  // colonne : tube du cœur (rayon où l'air monte à la moitié de la vitesse au centre), enveloppe (bord), anneaux de descendance
-  const L = P.levels, NS = 28;
-  const tube = (rOf, colOf, opacity, depthWrite) => {
+  // colonne prévue : l'air y monte à plus de la moitié de la vitesse du cœur ; voiles : largeur d'une pompe étroite ou large
+  // (quartiles relevés dans les spirales). Volontairement translucide : c'est une pompe moyenne, pas un tube solide.
+  const L = P.levels, NS = 32, half = Math.sqrt(Math.LN2);
+  const tube = (rOf, colOf, opacity) => {
     const p = new Float32Array(L.length * NS * 3), c = new Float32Array(L.length * NS * 3), ix = [];
     L.forEach((lv, k) => {
       const r = Math.max(4, rOf(lv)), cc = colOf(lv);
@@ -121,19 +125,32 @@ export async function showPump3D(el, P, feed) {
     g.setAttribute("position", new THREE.BufferAttribute(p, 3));
     g.setAttribute("color", new THREE.BufferAttribute(c, 3));
     g.setIndex(ix); g.computeVertexNormals();
-    return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, transparent: opacity < 1, opacity, side: THREE.DoubleSide, depthWrite }));
+    return new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false }));
   };
-  scene.add(tube(lv => lv.rHalf, lv => SCALES.climb.col(Math.max(0.3, lv.core)), 0.9, true));
-  scene.add(tube(lv => lv.rEdge, () => [235, 240, 245], 0.13, false));
-  L.forEach((lv, k) => {
-    if (k % 3 !== 1 || lv.wMin > -0.15) return;
-    const tor = new THREE.Mesh(new THREE.TorusGeometry(lv.rSink, Math.max(3, 0.06 * lv.rSink), 6, 48),
-      new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: Math.min(0.9, 0.25 + 0.5 * -lv.wMin) }));
-    tor.rotation.x = Math.PI / 2; tor.position.set(lv.x, Y(lv.z), -lv.y); scene.add(tor);
-  });
-  // spirale conseillée, à mi-hauteur de la bande où l'on spirale
+  const vcol = lv => SCALES.climb.col(Math.min(6, Math.max(0.3, lv.best.vz)));
+  scene.add(tube(lv => lv.rLo * half, vcol, 0.42), tube(lv => lv.rHalf, vcol, 0.22), tube(lv => lv.rHi * half, () => [235, 240, 245], 0.10));
+  // où la chercher : zones à 50 % et 95 % posées sur le relief
+  if (P.ell) for (const [q, color, op] of [[Math.sqrt(1.386 / 5.991), 0xffffff, 0.95], [1, 0xffffff, 0.45]]) {
+    const pts = [], ca = Math.cos(P.ell.eang), sa = Math.sin(P.ell.eang);
+    for (let k = 0; k <= 72; k++) {
+      const t = k / 72 * 2 * Math.PI, u = q * P.ell.ea * Math.cos(t), v = q * P.ell.eb * Math.sin(t);
+      const x = P.ell.ex + u * ca - v * sa, z = -(P.ell.ey + u * sa + v * ca), y = ground(x, z);
+      if (y != null) pts.push(new THREE.Vector3(x, y + 30, z)); else if (pts.length > 1) { scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts.splice(0)), new THREE.LineBasicMaterial({ color, transparent: true, opacity: op }))); }
+    }
+    if (pts.length > 1) scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, transparent: true, opacity: op })));
+  }
+  // spirales réellement relevées ici d'autres jours : hélices à leur place, leur rayon et leur altitude, couleur = vario moyen
+  for (const r of real) {
+    const turns = Math.min(30, Math.max(2, (r.top - r.base) / Math.max(0.4, r.vz) / 24)), n = Math.round(turns * 20), pts = [];
+    for (let k = 0; k <= n; k++) {
+      const f = k / n, t = f * turns * 2 * Math.PI;
+      pts.push(new THREE.Vector3(r.x + (r.x1 - r.x) * f + r.r * Math.cos(t), Y(r.base + (r.top - r.base) * f), -(r.y + (r.y1 - r.y) * f) + r.r * Math.sin(t)));
+    }
+    const c = SCALES.climb.col(Math.min(6, Math.max(0.3, r.vz)));
+    scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: new THREE.Color(c[0] / 255, c[1] / 255, c[2] / 255), transparent: true, opacity: 0.75 })));
+  }
   const mid = L[Math.round(L.length / 2)], bb = P.bestBank;
-  const gl = new THREE.Mesh(new THREE.TorusGeometry(bb.R, 3.5, 6, 64), new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+  const gl = new THREE.Mesh(new THREE.TorusGeometry(bb.R, 4, 6, 64), new THREE.MeshBasicMaterial({ color: 0xf97316 }));
   gl.rotation.x = Math.PI / 2; gl.position.set(mid.x, Y(mid.z), -mid.y); scene.add(gl);
   // points de convergence d'où l'air chaud part vraiment, et trajets de l'air près du sol
   const smax = P.sources.length ? P.sources[0][2] : 1;
@@ -158,9 +175,9 @@ export async function showPump3D(el, P, feed) {
     R.labels.push({ el: d, pos: new THREE.Vector3(x, y, z) });
   };
   const top = L[L.length - 1];
-  label(`plafond ${km(P.ceil)} m`, top.x, Y(top.z) + 120, -top.y);
+  label(P.ceilHi - P.ceilLo > 150 ? `plafond ${km(P.ceil)} m (${km(P.ceilLo)} à ${km(P.ceilHi)})` : `plafond ${km(P.ceil)} m`, top.x, Y(top.z) + 120, -top.y);
   label(`départ ${km(P.z0)} m`, 0, Y(P.z0) - 90, 0);
-  label(`${bb.deg}° · ${Math.round(bb.V * 3.6)} km/h`, mid.x + bb.R + 160, Y(mid.z), -mid.y);
+  label(`${Math.round(bb.deg / 5) * 5}° · ${Math.round(bb.V * 3.6)} km/h`, mid.x + bb.R + 160, Y(mid.z), -mid.y);
   if (P.lid) {
     const lid = new THREE.Mesh(new THREE.PlaneGeometry(P.w * P.dx, P.h * P.dx), new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.08, side: THREE.DoubleSide, depthWrite: false }));
     lid.rotation.x = -Math.PI / 2; lid.position.set(X((P.w - 1) / 2), Y(P.lid), Z((P.h - 1) / 2)); scene.add(lid);
@@ -186,30 +203,23 @@ export async function showPump3D(el, P, feed) {
 }
 
 // ---------------------------------------------------------------- texte et graphiques
-export function pumpText(P) {
-  const bb = P.bestBank, b35 = P.banks.find(b => b.deg === 35), b55 = P.banks.find(b => b.deg === 55);
-  const band = P.levels.filter(l => l.z > P.z0 + 0.3 * (P.ceil - P.z0) && l.z < P.z0 + 0.7 * (P.ceil - P.z0));
-  const midL = band[Math.floor(band.length / 2)] || P.levels[12];
-  const coreMax = P.levels.filter(l => l.z > P.z0 + 0.25 * (P.ceil - P.z0)).reduce((a, l) => (l.core > a.core ? l : a), { core: 0, z: P.z0 });
-  const wMin = Math.min(...band.map(l => l.wMin));
-  const style = bb.deg >= 50 ? "pompe <b>étroite</b> : serrer franchement, quitte à voler plus lentement"
-    : bb.deg <= 35 ? "pompe <b>large</b> : inutile de serrer, une spirale ample monte autant" : "spirale classique";
-  const turb = Math.max(bb.wing, 0.7 * P.edge);
-  const tCat = turb < 0.4 ? "faible" : turb < 0.9 ? "modérée" : "forte";
+export function pumpText(P, real = []) {
+  const bb = P.bestBank, at = d => P.banks.find(b => b.deg === d), b35 = at(35), b45 = at(45);
+  const mid = P.levels[12], out = [];
   const last = P.levels[P.levels.length - 1], drift = Math.hypot(last.x, last.y);
-  const out = [];
-  out.push(`Vz au vario <b>+${fr(Math.max(0, bb.vz))} m/s</b> en spirale conseillée · plafond <b>${km(P.ceil)} m</b>.`);
-  out.push(`<b>Inclinaison conseillée : ${bb.deg}°</b> à ${Math.round(bb.V * 3.6)} km/h (rayon ${Math.round(bb.R)} m) ; à 35° : ${fr(b35.vz)} m/s, à 55° : ${fr(b55.vz)} m/s. ${style[0].toUpperCase() + style.slice(1)}.`);
-  out.push(`Largeur : l'air monte à plus de la moitié de la vitesse du cœur sur <b>${Math.round(2 * midL.rHalf)} m</b> de diamètre à mi-hauteur, et ne monte plus au-delà de ${Math.round(2 * midL.rEdge)} m. Cœur le plus fort : ${fr(coreMax.core)} m/s vers ${km(coreMax.z)} m.`);
-  out.push(`<b>Turbulence ${tCat}</b> : ${fr(bb.wing)} m/s d'écart entre les bouts d'aile en spirale conseillée, jusqu'à ${fr(P.edge)} m/s en entrant dans la pompe` + (wMin < -0.2 ? ` ; descendance autour jusqu'à ${fr(wMin)} m/s, à ${Math.round(midL.rSink)} m du centre.` : ".")
+  out.push(`Vz au vario <b>+${fr(Math.max(0, P.vz))} m/s</b>${P.vzLo != null ? ` (95 % : ${fr(Math.max(0, P.vzLo))} à ${fr(P.vzHi)})` : ""} · plafond <b>${km(P.ceil)} m</b>${P.ceilHi - P.ceilLo > 150 ? ` (${km(P.ceilLo)} à ${km(P.ceilHi)})` : ""}.`);
+  if (real.length) {
+    const v = real.map(r => r.vz).sort((a, b) => a - b), days = new Set(real.map(r => r.jour)).size, tops = real.map(r => r.top).sort((a, b) => a - b);
+    out.push(`<b>Déjà prise ici</b> : ${real.length} spirale${real.length > 1 ? "s" : ""} relevée${real.length > 1 ? "s" : ""} à moins de 1,2 km, sur ${days} jour${days > 1 ? "s" : ""} ; vario médian +${fr(v[v.length >> 1])} m/s, sommets jusqu'à ${km(tops[tops.length - 1])} m. Elles sont tracées en 3D à leur vraie place.`);
+  } else out.push(P.known != null && P.known < 0.3 ? "Aucune spirale relevée ici, mais nos traces passent peu dans ce secteur : pompe prévue par le calcul seul."
+    : "Aucune spirale relevée à moins de 1,2 km alors que des planeurs de la base passent dans le secteur : à prendre avec prudence.");
+  out.push(`Largeur habituelle : l'air monte à plus de la moitié de la vitesse du cœur sur <b>${Math.round(2 * mid.rHalf / 10) * 10} m</b> de diamètre à mi-hauteur ; une pompe sur deux est entre ${Math.round(2 * mid.rHalf * P.quart[0] / 10) * 10} et ${Math.round(2 * mid.rHalf * P.quart[1] / 10) * 10} m.`);
+  const e45 = at(45).vzN, e30 = at(30).vzN, etroite = Math.abs(e45 - e30) < 0.15 ? "Même constat dans une pompe étroite." : `Dans une pompe étroite : ${fr(e45)} m/s à 45° contre ${fr(e30)} à 30°.`;
+  out.push(`<b>Inclinaison : ${Math.round(bb.deg / 5) * 5}°</b> vers ${Math.round(bb.V * 3.6)} km/h (rayon ${Math.round(bb.R)} m) dans une pompe de largeur courante. De 30 à 45°, l'écart est faible (${fr(b35.vz)} m/s à 35°, ${fr(b45.vz)} à 45°) ; mieux vaut bien centrer que serrer. ${etroite}`);
+  out.push(`Irrégularités : au cours d'un même tour, la vitesse de l'air varie couramment de ± ${fr(P.tour)} m/s. La force, elle, change peu avec l'altitude : un peu moins en bas, environ 20 % de moins dans le dernier dixième de la montée.`
     + (P.shear * 3.6 > 15 ? ` Le vent change de ${Math.round(P.shear * 3.6)} km/h entre le bas et le haut : pompe penchée, souvent hachée.` : ""));
-  const src = P.sources.length;
-  if (src) {
-    const [si, sj] = P.sources[0], d = Math.hypot(si - P.i, sj - P.j) * P.dx;
-    out.push(`Départ : l'air chaud s'élève surtout ${d < 120 ? "au point de départ même" : `à ${Math.round(d / 10) * 10} m du point de départ`} (point bleu clair le plus gros)${src > 1 ? `, aidé par ${src - 1} autre${src > 2 ? "s" : ""} point${src > 2 ? "s" : ""} de convergence dans un rayon de ${km(2 * P.Rc)} m` : ""}.`
-      + (drift > 300 ? ` La colonne dérive de ${km(drift)} m ${vers(Math.atan2(last.x, last.y) * 180 / Math.PI)} jusqu'au plafond.` : ""));
-  }
-  if (P.shared > 0.05) out.push(`Air partagé : ${Math.round(P.shared * 100)} % de la chaleur de son bassin est aussi captée par une pompe voisine ; chacune n'en reçoit que sa part.`);
+  if (drift > 300) out.push(`La colonne dérive d'environ ${km(drift)} m ${vers(Math.atan2(last.x, last.y) * 180 / Math.PI)} jusqu'au plafond.`);
+  if (P.shared > 0.05) out.push(`Air partagé : ${Math.round(P.shared * 100)} % de la chaleur de son bassin est aussi captée par une pompe voisine.`);
   if (P.lid) out.push(`Couvercle de l'air de vallée vers ${km(P.lid)} m : les thermiques partis du bas de la vallée s'y arrêtent souvent ; au-dessus, il faut rejoindre les pentes plus hautes.`);
   return out.join("<br>");
 }
@@ -219,9 +229,9 @@ function axes(g, W, H, L0, R0, T0, B0) { return { X0: L0, X1: W - R0, Y0: T0, Y1
 export function drawProfile(c, P) {
   const g = c.getContext("2d"), W = c.width, H = c.height, cs = getComputedStyle(document.documentElement), col = k => cs.getPropertyValue(k).trim();
   g.clearRect(0, 0, W, H);
-  const L = P.levels.filter(l => l.z >= P.z0 + 0.06 * (P.ceil - P.z0));
+  const L = P.levels;
   const zmin = P.z0, zmax = Math.max(P.ceil, P.top) + 150;
-  const vmax = Math.min(12, Math.ceil(Math.max(...L.map(l => l.core)) + 0.5)), vmin = Math.min(-2, Math.floor(Math.min(...L.map(l => Math.min(l.wMin, l.best.vz)))));
+  const vmax = Math.min(12, Math.ceil(Math.max(...L.map(l => l.core)) + 0.5)), vmin = Math.min(-1, Math.floor(Math.min(...L.map(l => l.best.vz)) - 0.85));
   const A = axes(g, W, H, 64, 16, 44, 46);
   const x = v => A.X0 + (v - vmin) / (vmax - vmin) * (A.X1 - A.X0), y = z => A.Y1 - (z - zmin) / (zmax - zmin) * (A.Y1 - A.Y0);
   g.font = "15px system-ui, sans-serif"; g.lineWidth = 1; g.strokeStyle = col("--line"); g.fillStyle = col("--muted");
@@ -236,16 +246,14 @@ export function drawProfile(c, P) {
   g.fillStyle = col("--fg"); g.textAlign = "left"; g.fillText("plafond " + km(P.ceil) + " m", A.X0 + 6, y(P.ceil) - 6);
   if (P.lid && P.lid > zmin && P.lid < zmax) { g.fillStyle = "rgba(251,191,36,.18)"; g.fillRect(A.X0, y(P.lid + 300), A.X1 - A.X0, y(P.lid) - y(P.lid + 300)); }
   const line = (get, color, w, dash = []) => { g.strokeStyle = color; g.lineWidth = w; g.setLineDash(dash); g.beginPath(); L.forEach((l, k) => { const px = x(get(l)), py = y(l.z); k ? g.lineTo(px, py) : g.moveTo(px, py); }); g.stroke(); g.setLineDash([]); };
-  line(l => l.wMin, "#3b82f6", 2.5);
+  // dispersion relevée d'une pompe à l'autre : ± 0,85 m/s autour de la Vz prévue
+  g.fillStyle = "rgba(240,239,236,.14)"; g.beginPath();
+  L.forEach((l, k) => (k ? g.lineTo(x(l.best.vz - 0.85), y(l.z)) : g.moveTo(x(l.best.vz - 0.85), y(l.z)))); L.slice().reverse().forEach(l => g.lineTo(x(l.best.vz + 0.85), y(l.z))); g.closePath(); g.fill();
   line(l => l.core, "#ef4444", 3.5);
   line(l => l.best.vz, col("--fg"), 3);
-  // inclinaison conseillée le long de la montée
-  g.font = "600 13px system-ui, sans-serif"; g.fillStyle = col("--fg"); g.textAlign = "left";
-  let lastDeg = null;
-  L.forEach((l, k) => { if (k % 4 === 0 && l.best.deg !== lastDeg) { g.fillText(l.best.deg + "°", x(l.best.vz) + 8, y(l.z) + 4); lastDeg = l.best.deg; } });
   // légende
   g.font = "14px system-ui, sans-serif";
-  const leg = [["#ef4444", "cœur"], [col("--fg"), "au vario, inclinaison conseillée"], ["#3b82f6", "descendance autour"]];
+  const leg = [["#ef4444", "air au cœur"], [col("--fg"), "au vario"], ["rgba(240,239,236,.35)", "dispersion habituelle (± 0,85 m/s)"]];
   let lx = A.X0;
   for (const [cc, t] of leg) { g.fillStyle = cc; g.fillRect(lx, 14, 16, 4); g.fillStyle = col("--ink2"); g.fillText(t, lx + 22, 20); lx += 32 + g.measureText(t).width; }
 }
@@ -253,28 +261,21 @@ export function drawProfile(c, P) {
 export function drawBank(c, P) {
   const g = c.getContext("2d"), W = c.width, H = c.height, cs = getComputedStyle(document.documentElement), col = k => cs.getPropertyValue(k).trim();
   g.clearRect(0, 0, W, H);
-  const B = P.banks, A = axes(g, W, H, 56, 56, 40, 58);
-  const vmin = Math.floor(Math.min(0, ...B.map(b => b.vz))), vmax = Math.ceil(Math.max(1, ...B.map(b => b.vz)) + 0.3);
-  const tmax = Math.max(1.5, Math.ceil(Math.max(...B.map(b => b.wing)) * 2) / 2);
-  const x = d => A.X0 + (d - 25) / 35 * (A.X1 - A.X0), y = v => A.Y1 - (v - vmin) / (vmax - vmin) * (A.Y1 - A.Y0), yt = t => A.Y1 - t / tmax * (A.Y1 - A.Y0);
+  const B = P.banks, A = axes(g, W, H, 56, 20, 40, 58), all = B.flatMap(b => [b.vz, b.vzN, b.vzW]);
+  const vmin = Math.floor(Math.min(0, ...all)), vmax = Math.ceil(Math.max(1, ...all) + 0.2);
+  const x = d => A.X0 + (d - 25) / 35 * (A.X1 - A.X0), y = v => A.Y1 - (v - vmin) / (vmax - vmin) * (A.Y1 - A.Y0);
   g.font = "14px system-ui, sans-serif"; g.strokeStyle = col("--line"); g.fillStyle = col("--muted"); g.lineWidth = 1;
   g.textAlign = "right";
   for (let v = vmin; v <= vmax; v++) { g.beginPath(); g.moveTo(A.X0, y(v)); g.lineTo(A.X1, y(v)); g.stroke(); g.fillText(String(v), A.X0 - 6, y(v) + 5); }
-  g.textAlign = "left"; g.fillStyle = "#60a5fa";
-  for (let t = 0; t <= tmax; t += 0.5) g.fillText(fr(t), A.X1 + 6, yt(t) + 5);
-  g.textAlign = "center"; g.fillStyle = col("--muted");
+  g.textAlign = "center";
   for (const b of B) if (b.deg % 5 === 0) g.fillText(b.deg + "°", x(b.deg), A.Y1 + 18);
   g.font = "13px system-ui, sans-serif";
-  for (const b of B) if (b.deg === 30 || b.deg === 45 || b.deg === 60) g.fillText(`${Math.round(b.V * 3.6)} km/h · ${Math.round(b.R)} m`, x(b.deg), A.Y1 + 36);
-  g.font = "14px system-ui, sans-serif";
-  g.fillText("inclinaison (vitesse et rayon de la spirale)", (A.X0 + A.X1) / 2, H - 4);
-  g.setLineDash([6, 5]); g.strokeStyle = "#60a5fa"; g.lineWidth = 2; g.beginPath(); B.forEach((b, k) => k ? g.lineTo(x(b.deg), yt(b.wing)) : g.moveTo(x(b.deg), yt(b.wing))); g.stroke(); g.setLineDash([]);
-  g.strokeStyle = col("--fg"); g.lineWidth = 3; g.beginPath(); B.forEach((b, k) => k ? g.lineTo(x(b.deg), y(b.vz)) : g.moveTo(x(b.deg), y(b.vz))); g.stroke();
+  for (const b of B) if (b.deg === 30 || b.deg === 45 || b.deg === 57.5) g.fillText(`${Math.round(b.V * 3.6)} km/h · ${Math.round(b.R)} m`, x(b.deg), A.Y1 + 36);
+  g.font = "14px system-ui, sans-serif"; g.fillText("inclinaison (vitesse et rayon de la spirale)", (A.X0 + A.X1) / 2, H - 4);
+  const line = (k, color, w, dash) => { g.strokeStyle = color; g.lineWidth = w; g.setLineDash(dash); g.beginPath(); B.forEach((b, q) => (q ? g.lineTo(x(b.deg), y(b[k])) : g.moveTo(x(b.deg), y(b[k])))); g.stroke(); g.setLineDash([]); };
+  line("vzW", "#2dd4a7", 2, [7, 5]); line("vzN", "#60a5fa", 2, [7, 5]); line("vz", col("--fg"), 3, []);
   const bb = P.bestBank;
   g.fillStyle = "#f97316"; g.beginPath(); g.arc(x(bb.deg), y(bb.vz), 7, 0, 2 * Math.PI); g.fill();
-  g.font = "600 14px system-ui, sans-serif"; g.textAlign = x(bb.deg) > W - 200 ? "right" : "left"; g.fillStyle = col("--fg");
-  g.fillText(`${bb.deg}° : +${fr(Math.max(0, bb.vz))} m/s`, x(bb.deg) + (g.textAlign === "left" ? 12 : -12), y(bb.vz) - 10);
-  g.font = "14px system-ui, sans-serif"; g.textAlign = "left";
-  g.fillStyle = col("--fg"); g.fillRect(A.X0, 14, 16, 4); g.fillStyle = col("--ink2"); g.fillText("Vz au vario (m/s)", A.X0 + 22, 20);
-  g.fillStyle = "#60a5fa"; g.fillRect(A.X0 + 170, 14, 16, 4); g.fillStyle = col("--ink2"); g.fillText("écart entre bouts d'aile (m/s, à droite)", A.X0 + 192, 20);
+  g.textAlign = "left"; let lx = A.X0;
+  for (const [cc, t] of [[col("--fg"), "Vz au vario, pompe courante"], ["#2dd4a7", "large"], ["#60a5fa", "étroite"]]) { g.fillStyle = cc; g.fillRect(lx, 14, 16, 4); g.fillStyle = col("--ink2"); g.fillText(t, lx + 22, 20); lx += 36 + g.measureText(t).width; }
 }

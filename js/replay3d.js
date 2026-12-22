@@ -204,6 +204,26 @@ export function updateReplay3D(k, frac, hd, bank) {
   R.pos = { lat, lon, alt };
 }
 
+/** Autres planeurs du même jour : [{ lat, lon, alt, hd, bank, col, name }], silhouettes plus petites et étiquettes. */
+export function setReplayMates(L) {
+  if (!R || !R.scene) return;
+  const THREE = R.THREE;
+  if (!R.mates || R.mates.scene !== R.scene) R.mates = { scene: R.scene, list: [] };
+  const M = R.mates.list;
+  while (M.length < L.length) {
+    const g = new THREE.Group(), mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(15, 0.25, 1.1), mat), body = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.1, 8), mat); body.position.z = 1;
+    g.add(wing, body); g.scale.setScalar(9); g.rotation.order = "YXZ"; g.userData.mat = mat; R.scene.add(g); M.push(g);
+  }
+  clearLabels("mate");
+  M.forEach((g, k) => {
+    const m = L[k]; g.visible = !!m;
+    if (!m) return;
+    g.position.set(R.X(m.lon), m.alt, R.Z(m.lat)); g.rotation.set(0, -m.hd, -m.bank); g.userData.mat.color.set(m.col);
+    label(`<span style="color:${m.col}">${m.name}</span>`, g.position.clone().add(new THREE.Vector3(0, 120, 0)), "mate");
+  });
+}
+
 /** Pompes de l'heure (spots avec lat, lon) au-dessus de la fiabilité minimale ; étiquettes des plus proches du planeur. */
 export function setReplaySpots(spots, minP, key) {
   if (!R || !R.scene) return;
@@ -221,7 +241,7 @@ export function setReplaySpots(spots, minP, key) {
       const x0 = R.X(s.lon), z0 = R.Z(s.lat);
       if (x0 < R.box.x0 || x0 > R.box.x1 || z0 < R.box.z0 || z0 > R.box.z1) continue;
       const r = s.bank >= 55 ? 160 : s.bank >= 45 ? 210 : 280, H = s.ceil - s.elev;   // rayon doublé pour rester lisible de loin
-      const c = SCALES.climb.col(Math.min(6, Math.max(0.3, s.vz))), g = groups[Math.min(4, Math.floor(s.prob * 5))];
+      const c = SCALES.climb.col(Math.min(6, Math.max(0.3, s.vz))), g = groups[Math.min(4, Math.floor(s.prob * 10))];
       for (let z = s.elev + 150; z <= s.ceil + 1; z += 250) {
         const f = (z - s.elev) / H;
         g.push([x0 + s.tx * f, z, z0 - s.ty * f, r, c]);

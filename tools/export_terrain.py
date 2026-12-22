@@ -23,7 +23,10 @@ DEM = os.path.join(ROOT, "data", "dem")
 OUT = os.path.join(ROOT, "site", "data")
 os.makedirs(OUT, exist_ok=True)
 
-WEST, EAST, SOUTH, NORTH = 5.38, 7.08, 44.82, 46.20
+# Zone d'origine (étés 2025-2026) puis marges ajoutées en décembre 2026, en nombres entiers de mailles : les anciennes
+# mailles gardent exactement la même position, et le treillis météo des archives (LATTICE0) ne change pas.
+WEST0, EAST0, SOUTH0, NORTH0 = 5.38, 7.08, 44.82, 46.20
+PAD_W, PAD_E, PAD_S, PAD_N = 42, 73, 149, 149        # mailles de 150 m : 6, 11, 22 et 22 km
 LAT0, LON0 = 45.64, 6.35
 DX = 150.0
 R = 6371000.0
@@ -44,7 +47,17 @@ def tile(lat, lon):
 
 
 # --- mosaïque 1" sur la zone (lignes : nord -> sud)
-lats, lons = range(int(SOUTH), int(NORTH) + 1), range(int(WEST), int(EAST) + 1)
+x0, x1 = (WEST0 - LON0) * KX, (EAST0 - LON0) * KX
+y0, y1 = (SOUTH0 - LAT0) * KY, (NORTH0 - LAT0) * KY
+nx0, ny0 = int((x1 - x0) // DX), int((y1 - y0) // DX)
+LATTICE0 = dict(west=WEST0, east=float(LON0 + (x0 + nx0 * DX) / KX), south=float(LAT0 + (y1 - ny0 * DX) / KY), north=NORTH0)
+nx, ny = nx0 + PAD_W + PAD_E, ny0 + PAD_S + PAD_N
+x0, y1 = x0 - PAD_W * DX, y1 + PAD_N * DX
+WEST, EAST = LON0 + x0 / KX, LON0 + (x0 + nx * DX) / KX
+NORTH, SOUTH = LAT0 + y1 / KY, LAT0 + (y1 - ny * DX) / KY
+
+# --- mosaïque
+lats, lons = range(int(np.floor(SOUTH)), int(np.floor(NORTH)) + 1), range(int(np.floor(WEST)), int(np.floor(EAST)) + 1)
 rows = []
 for la in sorted(lats, reverse=True):
     row = []
@@ -58,9 +71,6 @@ mlat_top, mlon_left = max(lats) + 1, min(lons)
 
 # --- grille 30 m puis moyenne 5 x 5 -> 150 m
 F = 5
-x0, x1 = (WEST - LON0) * KX, (EAST - LON0) * KX
-y0, y1 = (SOUTH - LAT0) * KY, (NORTH - LAT0) * KY
-nx, ny = int((x1 - x0) // DX), int((y1 - y0) // DX)
 xs = x0 + (np.arange(nx * F) + 0.5) * DX / F
 ys = y1 - (np.arange(ny * F) + 0.5) * DX / F               # nord -> sud
 LON = LON0 + xs / KX
@@ -88,7 +98,7 @@ sl30 = np.degrees(np.arctan(np.hypot(gx30, gy30)))
 LON30, LAT30 = np.meshgrid(LON, LAT)
 LAKES = [  # nom, ouest, est, sud, nord
     ("Bourget", 5.83, 5.93, 45.62, 45.81), ("Annecy", 6.11, 6.25, 45.77, 45.92), ("Aiguebelette", 5.77, 5.83, 45.53, 45.58),
-    ("Monteynard", 5.66, 5.72, 44.88, 44.98)]
+    ("Monteynard", 5.66, 5.72, 44.88, 44.98), ("Léman", 6.12, 6.92, 46.19, 46.42)]
 lake30 = np.zeros(Z30.shape, bool)
 for name, w, e, s, n in LAKES:
     box = (LON30 > w) & (LON30 < e) & (LAT30 > s) & (LAT30 < n) & (sl30 < 0.8)
@@ -178,6 +188,11 @@ PLACES = [
     # Haut-Giffre, Mont-Blanc
     ("Buet", 46.0277, 6.8553, "peak", 3096), ("Tenneverge", 46.09417, 6.87944, "peak", 2989),
     ("Mont Blanc", 45.8326, 6.8652, "peak", 4806), ("Aiguille du Midi", 45.8786, 6.8873, "peak", 3842), ("Aiguille Verte", 45.9349, 6.9703, "peak", 4122),
+    # marges ajoutées en décembre 2026 : Dévoluy, sud du Vercors, Oisans, Vanoise, Chablais, Jura gessien
+    ("Obiou", 44.7750, 5.8392, "peak", 2789), ("Mont Aiguille", 44.8419, 5.5525, "peak", 2087),
+    ("La Meije", 45.0047, 6.3086, "peak", 3983), ("Grande Casse", 45.4053, 6.8275, "peak", 3855), ("Mont Pourri", 45.5267, 6.8597, "peak", 3779),
+    ("Dents du Midi", 46.1611, 6.9236, "peak", 3257), ("Dent d'Oche", 46.3528, 6.7306, "peak", 2221), ("Roc d'Enfer", 46.1886, 6.6075, "peak", 2243),
+    ("Crêt de la Neige", 46.2706, 5.9392, "peak", 1720), ("Reculet", 46.2569, 5.9264, "peak", 1718),
     # villes et terrains
     ("Grenoble", 45.1885, 5.7245, "town", 0), ("Chambéry", 45.5660, 5.9210, "town", 0), ("Annecy", 45.8992, 6.1294, "town", 0),
     ("Albertville", 45.6760, 6.3930, "town", 0), ("Aix-les-Bains", 45.6890, 5.9150, "town", 0), ("Montmélian", 45.5030, 6.0560, "town", 0),
@@ -185,6 +200,9 @@ PLACES = [
     ("Beaufort", 45.7190, 6.5730, "town", 0), ("Allevard", 45.3950, 6.0750, "town", 0), ("Samoëns", 46.0830, 6.7280, "town", 0),
     ("La Clusaz", 45.9040, 6.4230, "town", 0), ("Villard-de-Lans", 45.0711, 5.5531, "town", 0), ("La Mure", 44.9030, 5.7880, "town", 0), ("Le Châtelard", 45.6870, 6.1370, "town", 0), ("Saint-Pierre-de-Chartreuse", 45.3430, 5.8160, "town", 0),
     ("Challes-les-Eaux", 45.5610, 5.9760, "field", 0), ("Annecy-Meythet", 45.9290, 6.1068, "field", 0), ("Le Versoud", 45.2170, 5.8500, "field", 0),
+    ("Morestel", 45.6878, 5.4536, "field", 0), ("Annemasse", 46.1920, 6.2683, "field", 0),
+    ("Genève", 46.2044, 6.1432, "town", 0), ("Thonon-les-Bains", 46.3706, 6.4797, "town", 0), ("Bourg-d'Oisans", 45.0550, 6.0300, "town", 0),
+    ("Modane", 45.2020, 6.6730, "town", 0), ("Bourg-Saint-Maurice", 45.6180, 6.7690, "town", 0), ("Mens", 44.8170, 5.7520, "town", 0),
     ("Albertville (aérodrome)", 45.6275, 6.3297, "field", 0), ("Sallanches Mont-Blanc", 45.9530, 6.6390, "field", 0),
 ]
 places = []
@@ -213,8 +231,9 @@ for name, la, lo, kind, alt in PLACES:
         la, lo = latc[j0], lonc[i0]
     places.append(dict(name=name, lat=round(float(la), 5), lon=round(float(lo), 5), kind=kind, alt=int(round(float(Zf[j0, i0])))))
 
-meta = dict(nx=nx, ny=ny, dx=DX, lat0=LAT0, lon0=LON0, west=WEST, east=float(LON0 + (x0 + nx * DX) / KX),
-            south=float(LAT0 + (y1 - ny * DX) / KY), north=NORTH, places=places,
+meta = dict(nx=nx, ny=ny, dx=DX, lat0=LAT0, lon0=LON0, west=float(WEST), east=float(LON0 + (x0 + nx * DX) / KX),
+            south=float(LAT0 + (y1 - ny * DX) / KY), north=float(NORTH), lattice0=LATTICE0, places=places,
+            curvMax=0.155849, slopeMax=0.686818,     # normalisations MicroMet de la zone d'origine (js/model.js), figées : même recalage
             dataVersion=__import__("time").strftime("%Y%m%d%H%M"))  # relu par le site : invalide le cache hors réseau
 json.dump(meta, open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 for f in sorted(os.listdir(OUT)):

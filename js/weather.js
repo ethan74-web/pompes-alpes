@@ -32,12 +32,13 @@ export function variables() {
   return v;
 }
 
-export function samplePoints(meta) {
+/** Points du treillis couvrant la zone box { west, east, south, north } (celle de la carte, ou celle des archives). */
+export function samplePoints(box) {
   const pts = [];
   for (let gy = 0; gy < NG; gy++) {
     for (let gx = 0; gx < NG; gx++) {
       const fx = (gx + 0.5) / NG, fy = (gy + 0.5) / NG;            // gy = 0 : nord
-      pts.push({ gx, gy, lon: meta.west + fx * (meta.east - meta.west), lat: meta.north - fy * (meta.north - meta.south) });
+      pts.push({ gx, gy, lon: box.west + fx * (box.east - box.west), lat: box.north - fy * (box.north - box.south) });
     }
   }
   return pts;
@@ -66,14 +67,28 @@ async function archiveIndex(base) {
   return archive;
 }
 
+/**
+ * Open-Meteo donne toutes les heures avec le décalage de Paris du jour où on l'interroge : une journée d'été demandée en
+ * hiver revient en UTC+1, une heure trop tôt sur l'étiquette. off : décalage des étiquettes reçues (s). Renvoie les
+ * étiquettes à la vraie heure de Paris.
+ */
+function parisLabels(time, off) {
+  return time.map(t => {
+    const d = Math.round((parisOffset(t) - off) / 3600);
+    return d ? new Date(Date.parse(t + ":00Z") + d * 3600e3).toISOString().slice(0, 16) : t;
+  });
+}
+
 /** Journées stockées : treillis identique, heures archive.h0 à archive.h1, entiers 16 bits mis à l'échelle. */
 async function fromArchive(base, meta, A, start, end) {
   const days = [];
   for (let d = start; d <= end; d = addDays(d, 1)) days.push(d);
   const bufs = await Promise.all(days.map(d => fetch(`${base}meteo/${d.slice(0, 4)}/${d}.bin`).then(r => { if (!r.ok) throw new Error(d); return r.arrayBuffer(); })));
-  const pts = samplePoints(meta), NP = pts.length, nh = A.h1 - A.h0 + 1;
+  // les journées stockées gardent le treillis de la zone d'origine, même si la carte a été étendue depuis
+  const box = A.box || meta.lattice0 || meta.lattice || meta, pts = samplePoints(box), NP = pts.length, nh = A.h1 - A.h0 + 1;
   const time = [], offs = [];
   for (const d of days) for (let h = A.h0; h <= A.h1; h++) { time.push(`${d}T${String(h).padStart(2, "0")}:00`); offs.push(A.set.get(d)); }
+  const lag = days.map(d => Math.round((parisOffset(d + "T12:00") - (A.utc || parisOffset(d + "T12:00"))) / 3600));
   const v = pts.map(() => ({}));
   let elev = null;
   bufs.forEach((buf, di) => {
@@ -82,13 +97,14 @@ async function fromArchive(base, meta, A, start, end) {
     let o = NP;
     A.vars.forEach((name, vi) => {
       const sc = A.scale[vi];
-      for (let k = 0; k < NP; k++) {
+      for (let k = 0; k < NP; k++, o += nh) {
         const arr = v[k][name] || (v[k][name] = new Array(days.length * nh));
-        for (let h = 0; h < nh; h++, o++) arr[di * nh + h] = a[o] === -32768 ? null : a[o] * sc;
+        // heures stockées en UTC + A.utc : l'été, l'heure h de Paris est à la place h - 1 (à 7 h, faute de mieux, la première)
+        for (let h = 0; h < nh; h++) { const x = a[o + Math.max(0, h - lag[di])]; arr[di * nh + h] = x === -32768 ? null : x * sc; }
       }
     });
   });
-  return { at: Date.now(), time, offs, utcOffset: offs[0], source: "archives stockées", model: A.model, pts: pts.map((p, k) => ({ ...p, elev: elev[k], v: v[k] })) };
+  return { at: Date.now(), time, offs, utcOffset: offs[0], source: "archives stockées", model: A.model, box, pts: pts.map((p, k) => ({ ...p, elev: elev[k], v: v[k] })) };
 }
 
 /** Récupère les données horaires du start au end (dates locales AAAA-MM-JJ, incluses) pour un modèle. */
@@ -104,7 +120,7 @@ export async function fetchRange(meta, start, end, model = DEFAULT_MODEL, base =
       try { const W = await fromArchive(base, meta, A, start, end); cache.set(key, W); return W; } catch (e) { /* on passe par l'API */ }
     }
   }
-  const pts = samplePoints(meta);
+  const { west, east, south, north } = meta.lattice || meta, box = { west, east, south, north }, pts = samplePoints(box);
   const today = isoDate(new Date());
   // les archives de prévisions couvrent le passé ; l'API de prévision ne garde les variables de surface qu'environ 60 jours
   const old = end < addDays(today, -55);
@@ -144,10 +160,10 @@ export async function fetchRange(meta, start, end, model = DEFAULT_MODEL, base =
   if (!Array.isArray(data)) data = [data];
   const W = {
     at: Date.now(),
-    time: data[0].hourly.time,                      // heures locales "AAAA-MM-JJTHH:00"
+    time: parisLabels(data[0].hourly.time, data[0].utc_offset_seconds),       // heures de Paris "AAAA-MM-JJTHH:00"
     utcOffset: data[0].utc_offset_seconds,
     source: old ? "archives de prévisions" : "prévisions",
-    model,
+    model, box,
     pts: pts.map((p, k) => ({ ...p, elev: data[k].elevation, v: data[k].hourly })),
   };
   cache.set(key, W);
@@ -175,6 +191,7 @@ export async function fetchEnsemble(lat, lon, date) {
     const r = await fetch(u, { signal: ctl.signal }), j = await r.json();
     if (j.error) throw new Error(j.reason);
     const H = j.hourly, members = [];
+    H.time = parisLabels(H.time, j.utc_offset_seconds);
     for (let m = 0; m <= 50; m++) {
       const g = v => H[m ? `${v}_member${String(m).padStart(2, "0")}` : v];
       if (!g("temperature_2m")) continue;

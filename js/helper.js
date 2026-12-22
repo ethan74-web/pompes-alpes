@@ -5,7 +5,7 @@ let T = null, W = null;
 self.onmessage = async e => {
   const m = e.data;
   try {
-    if (m.type === "init") { T = await loadTerrain(m.base); self.postMessage({ type: "ready" }); }
+    if (m.type === "init") { T = await loadTerrain(m.base, m.region || null); self.postMessage({ type: "ready" }); }
     else if (m.type === "weather") W = m.W;
     else if (m.type === "polar") setPolar(m.a, m.b, m.vm);
     else if (m.type === "hour") {

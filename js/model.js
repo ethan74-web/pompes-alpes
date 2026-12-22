@@ -60,7 +60,7 @@ export const PARAM = {
   ambient: 0.6,             // part du vent du modèle qui atteint les premières dizaines de mètres
   feedLen: 2500,            // distance sur laquelle la brise perd la moitié de sa chaleur (m, e-folding)
   feedMax: 3000,            // longueur maximale d'un trajet d'alimentation (m)
-  maxSpots: 800,          // pompes retenues au plus (les plus fortes), sur toute la zone
+  maxSpots: 800,          // pompes retenues au plus (les mieux notées) sur 20 260 km²
   memory: 1,                // échelle de la mémoire de chaleur de l'après-midi (0 : sans)
   lagMin: 30,             // retard (min) entre la position du soleil et le flux de chaleur
   shelterDeg: [2, 14],      // abri : vent plein si le relief au vent est vu sous moins de 2°, réduit au minimum au-delà de 14°
@@ -81,7 +81,24 @@ export const PARAM = {
   catchGain: 1.35,          // pompe isolée : même chaleur, en moyenne, qu'avec le noyau de 600 m recalé le 8/07
   relR: 15000,              // fiabilité relative : rang parmi les pompes à moins de 15 km ...
   relProb: [0.25, 0.9],     // ... ramené entre 25 % (la moins sûre du secteur) et 90 % (la plus sûre), × P_dév
-  ringFrac: 0.4,          // part du débit montant qui redescend en anneau autour du thermique (vue 3D, inclinaison)
+  // attrait d'un emplacement (calib/attrait2.py, 22/12/2026) : régression logistique entre 3 291 spirales et 43 572 points de vol
+  // plané, carte des pompes réelles calculée sans le jour jugé. real : log du rapport spirales / passages ; curv : relief
+  // bombé à moins de 450 m ; heat : chaleur du sol (par 200 W/m²) ; slope : pente ; w, vzPow : poids dans le classement
+  site: { real: 0.8, curv: 1.9, heat: 0.75, slope: -1.4, cst: -0.8, w: 1.3, vzPow: 0.4 },
+  use: [-2.084, 0.907],     // fiabilité : cote (logit) de s'arrêter = use[0] + use[1] × attrait (calib/usage2.py)
+  // force du jour (calib/force4.py, 22/12/2026) : le vario relevé dépend surtout du plafond (par km), de l'épaisseur des
+  // cumulus (par km) et du soleil réel (k : flux du modèle météo / ciel clair calculé) ; la Vz du calcul ne garde que 20 %.
+  // Sur jours exclus, corrélation jour par jour 0,43 -> 0,55 et écart type 0,36 -> 0,33 m/s. sous 1,2 m/s, retour progressif au calcul.
+  force: { vz: 0.2, ceil: 0.249, depth: 0.569, k: 0.422, cst: 0.36, from: [0.3, 1.2] },
+  // extinction du soir (calib/soir.py, 22/12/2026) : facteur sur la Vz selon la hauteur du soleil l'après-midi. Relevé : 0,90 vers
+  // 20°, 0,87 vers 15°, 0,7 vers 10° (3 spirales), aucune spirale sous 8° malgré 6 h de vol plané. Rien au-dessus de 26°.
+  evening: [[5, 0], [10, 0.65], [15, 0.85], [20, 0.9], [26, 1]],
+  // forme d'une pompe relevée dans les spirales (calib/forme.py, 22/12/2026 : 2 904 spirales à 1 point/s, 1 851 passages
+  // de 4 tours où le cœur se laisse situer) : w = W exp(-r²/R²). R : rayon médian selon la hauteur sol ; quart : premier et
+  // troisième quartiles, relatifs ; prof : force relative le long de la montée, par dixième ; off : distance typique entre
+  // le centre de la spirale et le cœur ; tour : écart type de la vitesse verticale au cours d'un tour (m/s)
+  shape: { R: [[300, 145], [550, 146], [850, 159], [1200, 168], [1650, 167], [2300, 181]], quart: [0.79, 1.31],
+    prof: [0.90, 1.04, 1.08, 1.10, 1.09, 1.08, 1.05, 1.01, 0.93, 0.80], off: 90, tour: 1.4 },
 };
 const V = PARAM.vKmh / 3.6, BANK = PARAM.bankDeg * Math.PI / 180;
 export const R_TURN = V * V / (9.81 * Math.tan(BANK));                                 // 63,7 m
@@ -136,13 +153,36 @@ async function get(url, kind = "arrayBuffer", tries = 5) {
   }
 }
 
-export async function loadTerrain(base) {
-  const meta = await get(base + "meta.json", "json");
+/** Découpe d'une grille : fenêtre c = { i0, j0, nx, ny }. */
+function cropGrid(a, nx, c) {
+  const o = new a.constructor(c.nx * c.ny);
+  for (let j = 0; j < c.ny; j++) o.set(a.subarray((c.j0 + j) * nx + c.i0, (c.j0 + j) * nx + c.i0 + c.nx), j * c.nx);
+  return o;
+}
+/** Zone de calcul réduite, pour les téléphones : carré de size mètres autour de (lat, lon), ramené dans la carte. */
+export function regionOf(meta, r) {
+  if (!r) return null;
+  const s = Math.round(r.size / meta.dx), [ci, cj] = latLonCell(meta, r.lat, r.lon), nx = Math.min(s, meta.nx), ny = Math.min(s, meta.ny);
+  return { i0: Math.min(meta.nx - nx, Math.max(0, ci - (nx >> 1))), j0: Math.min(meta.ny - ny, Math.max(0, cj - (ny >> 1))), nx, ny };
+}
+
+export async function loadTerrain(base, region = null) {
+  let meta = await get(base + "meta.json", "json");
+  const { west, east, south, north } = meta;
+  meta.allPlaces = meta.places;
+  meta.lattice = { west, east, south, north }; meta.full = { nx: meta.nx, ny: meta.ny, west, east, south, north, i0: 0, j0: 0 };
   // meta.json passe toujours par le réseau ; sa version force la relecture du relief gardé en cache hors réseau
   const v = meta.dataVersion ? "?v=" + meta.dataVersion : "";
-  const elev = new Int16Array(await get(base + "elev.i16" + v));
-  const cover = new Uint8Array(await get(base + "cover.u8" + v));
-  const svf8 = new Uint8Array(await get(base + "svf.u8" + v));
+  let elev = new Int16Array(await get(base + "elev.i16" + v));
+  let cover = new Uint8Array(await get(base + "cover.u8" + v));
+  let svf8 = new Uint8Array(await get(base + "svf.u8" + v));
+  const c = regionOf(meta, region);
+  if (c && (c.nx < meta.nx || c.ny < meta.ny)) {
+    elev = cropGrid(elev, meta.nx, c); cover = cropGrid(cover, meta.nx, c); svf8 = cropGrid(svf8, meta.nx, c);
+    const lon = i => west + i / meta.nx * (east - west), lat = j => north - j / meta.ny * (north - south);
+    meta = { ...meta, full: { ...meta.full, i0: c.i0, j0: c.j0 }, nx: c.nx, ny: c.ny, west: lon(c.i0), east: lon(c.i0 + c.nx), north: lat(c.j0), south: lat(c.j0 + c.ny) };
+    meta.places = meta.places.filter(p => p.lon > meta.west && p.lon < meta.east && p.lat > meta.south && p.lat < meta.north);
+  }
   const { nx, ny, dx } = meta, n = nx * ny;
   let zmin = 1e9;
   for (let p = 0; p < n; p++) if (cover[p] && elev[p] < zmin) zmin = elev[p];
@@ -176,37 +216,37 @@ export async function loadTerrain(base) {
     curv[j * nx + i] = ((z - (at(i - eta, j) + at(i + eta, j)) / 2) / (2 * d) + (z - (at(i, j - eta) + at(i, j + eta)) / 2) / (2 * d)
       + (z - (at(i - eta, j + eta) + at(i + eta, j - eta)) / 2) / (2 * d2) + (z - (at(i - eta, j - eta) + at(i + eta, j + eta)) / 2) / (2 * d2)) / 4;
   }
-  const cmax = quantileAbs(curv, 0.99), smax = Math.atan(quantileAbs(slope, 0.99) / 100);
+  // normalisations relevées sur la zone d'origine : la carte étendue ou découpée garde le même recalage
+  const cmax = meta.curvMax || quantileAbs(curv, 0.99), smax = meta.slopeMax || Math.atan(quantileAbs(slope, 0.99) / 100);
   for (let p = 0; p < n; p++) curv[p] = Math.max(-0.5, Math.min(0.5, curv[p] / (2 * cmax)));
+  // relief le plus bombé à moins de 450 m
+  const curvM = new Float32Array(n);
+  { const t = new Float32Array(n), r = 3;
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { let m = -1; for (let k = Math.max(0, i - r); k <= Math.min(nx - 1, i + r); k++) if (curv[j * nx + k] > m) m = curv[j * nx + k]; t[j * nx + i] = m; }
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { let m = -1; for (let k = Math.max(0, j - r); k <= Math.min(ny - 1, j + r); k++) if (t[k * nx + i] > m) m = t[k * nx + i]; curvM[j * nx + i] = m; } }
   // pente ramenée à [0 ; 0,5] (MicroMet)
   const osS = new Float32Array(n);
   for (let p = 0; p < n; p++) osS[p] = Math.min(0.5, Math.atan(slope[p] / 100) / (2 * smax));
   // abri (Winstral) : plus grand angle (degrés) sous lequel on voit le relief au vent, jusqu'à ~1 km, pour 16 directions
   // d'où vient le vent. > 0 : la maille est sous le vent d'une crête proche, l'écoulement décolle et ne l'atteint pas.
   const NDIR = 16, shelter = new Int8Array(n * NDIR), SH_STEPS = [1, 2, 3, 4, 5, 7];
-  for (let d = 0; d < NDIR; d++) {
-    const a = d * 2 * Math.PI / NDIR, sx = Math.sin(a), sy = -Math.cos(a);   // vers l'amont du vent (j croît vers le sud)
-    const offs = SH_STEPS.map(k => [Math.round(k * sx), Math.round(k * sy), Math.hypot(Math.round(k * sx), Math.round(k * sy)) * dx]);
-    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-      const p = j * nx + i, z = Es[p];
+  // les 16 directions maille par maille (et non direction par direction) : mémoire parcourue une seule fois
+  const NS = SH_STEPS.length, ox = new Int32Array(NDIR * NS), oy = new Int32Array(NDIR * NS), inv = new Float64Array(NDIR * NS);
+  for (let d = 0, q = 0; d < NDIR; d++) for (const k of SH_STEPS) {
+    const a = d * 2 * Math.PI / NDIR, x = Math.round(k * Math.sin(a)), y = Math.round(-k * Math.cos(a));   // vers l'amont du vent (j croît vers le sud)
+    ox[q] = x; oy[q] = y; inv[q++] = 1 / (Math.hypot(x, y) * dx);
+  }
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const p = j * nx + i, z = Es[p], inside = i >= 7 && j >= 7 && i < nx - 7 && j < ny - 7;
+    for (let d = 0, q = 0; d < NDIR; d++) {
       let best = -1;
-      for (const [oi, oj, dist] of offs) {
-        const ii = i + oi, jj = j + oj;
-        if (ii < 0 || jj < 0 || ii >= nx || jj >= ny || dist === 0) continue;
-        const t = (Es[jj * nx + ii] - z) / dist;
+      for (const e = q + NS; q < e; q++) {
+        const ii = i + ox[q], jj = j + oy[q];
+        if (!inside && (ii < 0 || jj < 0 || ii >= nx || jj >= ny)) continue;
+        const t = (Es[jj * nx + ii] - z) * inv[q];
         if (t > best) best = t;
       }
-      shelter[p * NDIR + d] = Math.max(-90, Math.min(90, Math.round(Math.atan(best) * 180 / Math.PI)));
-    }
-  }
-  // poids d'interpolation vers le treillis météo
-  const wi = new Uint8Array(n * 2), wf = new Float32Array(n * 2);
-  for (let j = 0; j < ny; j++) {
-    const fy = Math.min(NG - 1, Math.max(0, (j + 0.5) / ny * NG - 0.5)), y0 = Math.min(NG - 2, Math.floor(fy));
-    for (let i = 0; i < nx; i++) {
-      const fx = Math.min(NG - 1, Math.max(0, (i + 0.5) / nx * NG - 0.5)), x0 = Math.min(NG - 2, Math.floor(fx));
-      const p = j * nx + i;
-      wi[p * 2] = x0; wi[p * 2 + 1] = y0; wf[p * 2] = fx - x0; wf[p * 2 + 1] = fy - y0;
+      shelter[p * NDIR + d] = Math.round(Math.atan(best) * 57.29577951308232);
     }
   }
   // relief lissé sur ~2 km : celui que « voit » le modèle météo, et le niveau d'où part la convection
@@ -217,15 +257,18 @@ export async function loadTerrain(base) {
   // part du disque au-dessus de 60 % de la hauteur (vallée fermée, pas plaine au pied d'un seul relief).
   const VC = 4, vcx = Math.ceil(nx / VC) + 1, vcy = Math.ceil(ny / VC) + 1;
   const vFl = new Float32Array(vcx * vcy), vTp = new Float32Array(vcx * vcy), vEn = new Float32Array(vcx * vcy);
-  const RV = Math.round(PARAM.lidR / dx), SV = 3, hist = new Uint16Array(100), disk = [];
-  for (let dj = -RV; dj <= RV; dj += SV) for (let di = -RV; di <= RV; di += SV) if (di * di + dj * dj <= RV * RV) disk.push(di, dj);
+  const RV = Math.round(PARAM.lidR / dx), SV = 3, hist = new Uint16Array(100), dsk = [];
+  for (let dj = -RV; dj <= RV; dj += SV) for (let di = -RV; di <= RV; di += SV) if (di * di + dj * dj <= RV * RV) dsk.push(di, dj);
+  const disk = Int32Array.from(dsk), bin = new Uint8Array(n);
+  for (let p = 0; p < n; p++) bin[p] = cover[p] ? Math.min(99, Math.max(0, Math.floor(E[p] / 50))) : 255;
   for (let cj = 0; cj < vcy; cj++) for (let ci = 0; ci < vcx; ci++) {
     const i = Math.min(nx - 1, ci * VC), j = Math.min(ny - 1, cj * VC);
     hist.fill(0); let m = 0;
     for (let k = 0; k < disk.length; k += 2) {
       const ii = i + disk[k], jj = j + disk[k + 1];
-      if (ii < 0 || jj < 0 || ii >= nx || jj >= ny || !cover[jj * nx + ii]) continue;
-      hist[Math.min(99, Math.max(0, Math.floor(E[jj * nx + ii] / 50)))]++; m++;
+      if (ii < 0 || jj < 0 || ii >= nx || jj >= ny) continue;
+      const b = bin[jj * nx + ii];
+      if (b < 255) { hist[b]++; m++; }
     }
     let c = 0, b5 = -1, b98 = 99;
     for (let b = 0; b < 100; b++) { c += hist[b]; if (b5 < 0 && c >= 0.05 * m) b5 = b; if (c >= 0.98 * m) { b98 = b; break; } }
@@ -257,7 +300,56 @@ export async function loadTerrain(base) {
   for (let i = 0; i < pcx; i++) for (let j = 0; j < pcy; j++) { let m = -1e9; for (let k = Math.max(0, j - Rw); k <= Math.min(pcy - 1, j + Rw); k++) m = Math.max(m, tmp[k * pcx + i]); mx[j * pcx + i] = m; }
   const plain = new Float32Array(n);
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) plain[j * nx + i] = clip01((PARAM.plainZ[1] - mx[Math.floor(j / PC) * pcx + Math.floor(i / PC)]) / (PARAM.plainZ[1] - PARAM.plainZ[0]));
-  return { meta, n, elev: E, cover, svf, normal, up, slope, curv, osS, smax, shelter, wi, wf, zs, lidZ, lidF, plain };
+  const real = await loadReal(base, meta);
+  const T = { meta, n, real, elev: E, cover, svf, normal, up, slope, curv, curvM, osS, cmax, smax, shelter, zs, lidZ, lidF, plain, lat: new Map() };
+  useLattice(T, meta.lattice0 || meta.lattice || meta);
+  return T;
+}
+
+/** Pompes réelles (tools/build_pompes.py) : log du rapport spirales / passages et connaissance du secteur ; null si absent. */
+async function loadReal(base, meta) {
+  try {
+    const v = meta.dataVersion ? "?v=" + meta.dataVersion : "", I = await get(base + "pompes/index.json" + v, "json");
+    const freq = new Uint8Array(await get(base + "pompes/freq.u8" + v)), known = new Uint8Array(await get(base + "pompes/passages.u8" + v));
+    return { nx: I.nx, ny: I.ny, c: Math.round(I.maille / meta.dx), freq, known, i0: meta.full.i0, j0: meta.full.j0 };
+  } catch (e) { return null; }
+}
+/**
+ * Fréquence relevée des spirales à la maille (i, j) : log du rapport à la moyenne (0 : inconnu ou ordinaire).
+ * Ramenée vers 0 quand le secteur est peu survolé : quelques spirales pour peu de passages y trompaient
+ * (fiabilité de 32 % annoncée, 17 % relevée : calib/peu_connu.py, 22/12/2026).
+ */
+export function realFreq(R, i, j) {
+  if (!R) return 0;
+  const x = (i + R.i0 + 0.5) / R.c - 0.5, y = (j + R.j0 + 0.5) / R.c - 0.5, x0 = Math.min(R.nx - 2, Math.max(0, Math.floor(x))), y0 = Math.min(R.ny - 2, Math.max(0, Math.floor(y)));
+  const a = clip01(x - x0), b = clip01(y - y0), q = y0 * R.nx + x0, f = R.freq;
+  return (((f[q] * (1 - a) + f[q + 1] * a) * (1 - b) + (f[q + R.nx] * (1 - a) + f[q + R.nx + 1] * a) * b) - 128) / 40 * clip01((realKnown(R, i, j) - 0.1) / 0.4);
+}
+export function realKnown(R, i, j) {
+  return R ? R.known[Math.min(R.ny - 1, Math.floor((j + R.j0) / R.c)) * R.nx + Math.min(R.nx - 1, Math.floor((i + R.i0) / R.c))] / 255 : 0;
+}
+
+/** Poids d'interpolation vers le treillis météo couvrant box (les archives gardent celui de la zone d'origine). */
+export function useLattice(T, box) {
+  if (!box) return;
+  const key = [box.west, box.east, box.south, box.north].map(x => x.toFixed(4)).join();
+  if (T.latKey === key) return;
+  let w = T.lat.get(key);
+  if (!w) {
+    const { meta, n } = T, { nx, ny } = meta, wi = new Uint8Array(n * 2), wf = new Float32Array(n * 2);
+    const cl = f => Math.min(NG - 1, Math.max(0, f * NG - 0.5));
+    for (let j = 0; j < ny; j++) {
+      const fy = cl((box.north - (meta.north - (j + 0.5) / ny * (meta.north - meta.south))) / (box.north - box.south)), y0 = Math.min(NG - 2, Math.floor(fy));
+      for (let i = 0; i < nx; i++) {
+        const fx = cl((meta.west + (i + 0.5) / nx * (meta.east - meta.west) - box.west) / (box.east - box.west)), x0 = Math.min(NG - 2, Math.floor(fx)), p = j * nx + i;
+        wi[p * 2] = x0; wi[p * 2 + 1] = y0; wf[p * 2] = fx - x0; wf[p * 2 + 1] = fy - y0;
+      }
+    }
+    w = { wi, wf };
+    if (T.lat.size > 1) T.lat.clear();
+    T.lat.set(key, w);
+  }
+  T.wi = w.wi; T.wf = w.wf; T.latKey = key;
 }
 
 const clip01 = x => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -334,7 +426,8 @@ function fitZ(z, y, bmin, bmax) {
 /** Grandeurs météo de l'heure aux points du treillis. */
 function pointState(T, W, idx) {
   const K = W.pts.length;
-  const S = { K, th: [], uu: [], vv: [], rr: [], thv: [] };
+  useLattice(T, W.box);
+  const S = { K, box: W.box, th: [], uu: [], vv: [], rr: [], thv: [] };
   const f = name => W.pts.map(p => { const x = p.v[name] ? p.v[name][idx] : null; return x == null ? NaN : x; });
   const fill = (a, b) => a.map((x, k) => (x === x ? x : b[k]));
   S.dni = f("direct_normal_irradiance"); S.dif = f("diffuse_radiation"); S.ghi = f("shortwave_radiation");
@@ -618,6 +711,25 @@ export function thermal(wstar, zi, B, kf = 1, fa = 1, fr = 1, dS = 0, fw = 1) {
 }
 
 // Générateur pseudo-aléatoire reproductible (mêmes tirages à chaque affichage)
+const SINK_STD = circle(45).sink;               // chute en spirale du planeur de référence, pour garder l'effet du planeur choisi
+/** Extinction quand le soleil est bas : relevée le soir, supposée identique le matin (aucune spirale avant 11 h dans la base). */
+export function eveningFade(sun) {
+  const E = PARAM.evening;
+  if (!E || sun.el >= E[E.length - 1][0]) return 1;
+  if (sun.el <= E[0][0]) return E[0][1];
+  const k = E.findIndex(e => e[0] > sun.el), [x0, y0] = E[k - 1], [x1, y1] = E[k];
+  return y0 + (y1 - y0) * (sun.el - x0) / (x1 - x0);
+}
+/** Vz au vario recalée sur la force réelle du jour : v du calcul, plafond et épaisseur des cumulus (m), k du soleil.
+ * poids : 0 – 1, part du recalage gardée (réduite le matin, où aucun vol ne l'appuie). */
+export function dayForce(v, ceil, depth, k, poids = 1) {
+  const F = PARAM.force, w = F ? poids * clip01((v - F.from[0]) / (F.from[1] - F.from[0])) : 0;
+  if (!w) return v;
+  const e = F.vz * v + F.ceil * ceil / 1000 + F.depth * Math.min(1500, depth) / 1000 + F.k * Math.min(1.5, Math.max(0.6, k)) + F.cst + (1 - F.vz) * (SINK_STD - circle(45).sink);
+  return v + w * (e - v);
+}
+/** Applique à une pompe le décalage d de la force du jour, puis l'extinction du soir ; vzCalc garde la Vz du calcul. */
+function recal(s, d, soir) { s.vzCalc = s.vz; for (const k of ["vz", "vzLo", "vzHi", "core"]) s[k] = (s[k] + d) * soir; }
 function rng(seed) {
   let a = seed >>> 0, spare = null;
   const u = () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -756,11 +868,11 @@ function noonIndex(W, idx, meta) {
 function apiRatio(T, W, S, sun) {
   const { meta, cover, elev } = T, { nx, ny } = meta;
   const sz = Math.sin(Math.max(0, sun.el) * Math.PI / 180), L4 = (arr, p) => lerp4(T, arr, p);
-  const half = Math.round(nx / NG / 2);
+  const box = W.box || meta, half = Math.round((box.east - box.west) / (meta.east - meta.west) * nx / NG / 2);
   let mine = 0, api = 0, cnt = 0;
   for (let k = 0; k < S.K; k++) {
     if (!(S.hApi[k] === S.hApi[k])) continue;
-    const ci = Math.round((W.pts[k].gx + 0.5) / NG * nx), cj = Math.round((W.pts[k].gy + 0.5) / NG * ny);
+    const [ci, cj] = latLonCell(meta, W.pts[k].lat, W.pts[k].lon);
     let s = 0, m = 0;
     for (let j = Math.max(0, cj - half); j < Math.min(ny, cj + half); j += 4) for (let i = Math.max(0, ci - half); i < Math.min(nx, ci + half); i += 4) {
       const p = j * nx + i, c = cover[p];
@@ -784,7 +896,8 @@ function apiRatio(T, W, S, sun) {
 }
 
 /** Calcule tous les champs pour l'heure d'indice idx. */
-export function computeHour(T, W, idx) {
+export function computeHour(T, W, idx, opt = {}) {
+  const real = opt.real === undefined ? T.real : opt.real;
   const { meta, n, elev, normal, cover, slope, svf, zs } = T;
   const { nx, ny, dx } = meta;
   const S = pointState(T, W, idx);
@@ -873,17 +986,26 @@ export function computeHour(T, W, idx) {
     climb[p] = Math.max(0, thermal(wstar, zi, plumeFlux(G_RCP * Q[p]) * hf, reliefGain(z), 1, 1, 0, fw * strengthGain(z, T.plain[p]))[0]);
     if (ceil[p] < z + 150) climb[p] = 0;                               // rien d'exploitable sous 150 m de gain
   }
+  // au bord de la zone, l'air qui bute sur la limite convergerait à tort : rien sur les trois dernières mailles
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (i < 3 || j < 3 || i >= nx - 3 || j >= ny - 3) climb[j * nx + i] = 0;
   lap("thermiques");
 
   // ---- 6 : pompes probables = maxima locaux de la Vz, d'autant plus sûrs que l'alimentation est forte
   const score = new Float32Array(n);
   for (let p = 0; p < n; p++) score[p] = climb[p] * (0.7 + 0.3 * Math.min(1, cidx[p]));
+  // attrait de l'emplacement, relevé sur les traces : à passages égaux, où les planeurs spiralent-ils ? (PARAM.site)
+  const site = new Float32Array(n), Ps = PARAM.site;
+  for (let j = 0, p = 0; j < ny; j++) for (let i = 0; i < nx; i++, p++) {
+    if (!(score[p] > 0)) continue;
+    site[p] = Ps.real * realFreq(real, i, j) + Ps.curv * T.curvM[p] + Ps.heat * Math.min(400, Hreg[p]) / 200 + Ps.slope * Math.min(1, slope[p] / 100) + Ps.cst;
+    score[p] = Math.pow(score[p], Ps.vzPow) * Math.exp(Ps.w * site[p]);
+  }
   const sm = blur(score, nx, ny, 1, 1);
   const cand = [];
   const R = Math.round(500 / dx), Bd = 6;
   for (let j = Bd; j < ny - Bd; j++) for (let i = Bd; i < nx - Bd; i++) {
     const p = j * nx + i, v = sm[p];
-    if (v < 0.2 || climb[p] < 0.3) continue;
+    if (!(v > 0) || climb[p] < 0.3) continue;
     let isMax = true;
     for (let dj = -R; dj <= R && isMax; dj++) for (let di = -R; di <= R; di++) if (sm[p + dj * nx + di] > v) { isMax = false; break; }
     if (isMax) cand.push({ i, j, s: v });
@@ -891,16 +1013,17 @@ export function computeHour(T, W, idx) {
   cand.sort((a, b) => b.s - a.s);
   const spots = [];
   const minD = PARAM.minSpacing / dx, gapD = 2000 / dx;
+  const cap = Math.round(PARAM.maxSpots * n / 900382);       // même densité de pompes quelle que soit la zone calculée (réf. : zone d'origine)
   for (const c of cand) {
-    if (spots.length >= PARAM.maxSpots) break;
+    if (spots.length >= cap) break;
     if (spots.some(s => Math.hypot(s.i - c.i, s.j - c.j) < minD)) continue;
     spots.push(c);
   }
   // les jours forts, la limite est atteinte par les pompes de montagne : on garde aussi les pompes plus faibles
   // isolées (à plus de 2 km de toute autre), celles des bas reliefs près des terrains (MSM au-dessus de Challes)
   for (const c of cand) {
-    if (spots.length >= PARAM.maxSpots + 400) break;
-    if (c.s < 0.7 || spots.some(s => Math.hypot(s.i - c.i, s.j - c.j) < gapD)) continue;
+    if (spots.length >= 1.5 * cap) break;
+    if (climb[c.j * nx + c.i] < 0.7 || spots.some(s => Math.hypot(s.i - c.i, s.j - c.j) < gapD)) continue;
     spots.push(c);
   }
   // Partage de l'air : la chaleur qui monte en un point de convergence ne nourrit qu'un panache. Quand deux pompes sont
@@ -935,15 +1058,21 @@ export function computeHour(T, W, idx) {
     const prob = Math.min(0.95, Math.max(0.02, u.pdev * psite));
     // ingrédients de la Vz (pour le recalage rapide sur les traces de vol)
     const ziS = top[p] - zb, diag = { H: Hreg[p], zi: ziS, B: G_RCP * Qs, z, fw: fwA[p], plain: +T.plain[p].toFixed(2) };
-    return { i: c.i, j: c.j, score: c.s, elev: z, cu: cu[p], depth: cu[p] ? Math.max(0, top[p] - zlA[p]) : 0, diag, conv: ci, convAlone: cidx[p], shared: SH.shared[k], qs: Qs, h: Hreg[p], wu, wv, prob, psite, trig, lid: T.lidF[p], ...u };
+    return { i: c.i, j: c.j, score: c.s, elev: z, cu: cu[p], depth: cu[p] ? Math.max(0, top[p] - zlA[p]) : 0, diag, conv: ci, convAlone: cidx[p], shared: SH.shared[k], qs: Qs, h: Hreg[p], wu, wv, prob, psite, trig, hist: realFreq(real, c.i, c.j), site: site[p], known: realKnown(real, c.i, c.j), lid: T.lidF[p], ...u };
   });
 
+  // force du jour : même décalage pour la Vz, sa fourchette et le cœur ; puis pour le calque
+  const vrai = sunPosition(utcMillis(W, idx), meta.lat0, meta.lon0), soir = eveningFade(vrai);   // soleil réel, sans le retard du chauffage
+  const matin = vrai.az < 180 ? clip01((vrai.el - 20) / 20) : 1;
+  for (const s of out) { recal(s, dayForce(s.vz, s.ceil, s.depth, SH0.kApi, matin) - s.vz, soir); s.pdev *= soir; }
+  if (soir < 1) for (let k = out.length - 1; k >= 0; k--) if (out[k].vz < 0.3) out.splice(k, 1);
+  if (PARAM.force) for (let p = 0; p < n; p++) if (climb[p] > 0) climb[p] = Math.max(0, soir * dayForce(climb[p], ceil[p], cu[p] ? Math.max(0, top[p] - zlA[p]) : 0, SH0.kApi, matin));
   relativeProb(out, dx);
   lap("pompes");
   // ---- statistiques de l'heure
   const best = out.slice().sort((a, b) => b.vz - a.vz).slice(0, 12);
   const mean = (a, g) => (a.length ? a.reduce((s, x) => s + g(x), 0) / a.length : 0);
-  const ceils = out.filter(s => s.prob >= 0.3).map(s => s.ceil).sort((a, b) => a - b);
+  const ceils = out.filter(s => s.sure >= 0.3).map(s => s.ceil).sort((a, b) => a - b);
   let hm = 0, nv = 0;
   for (let p = 0; p < n; p += 5) if (cover[p]) { hm += Hreg[p]; nv++; }
   // vent vers 1 500 m au-dessus de Challes : le sud annoncé donne souvent de l'est sur la piste
@@ -952,7 +1081,7 @@ export function computeHour(T, W, idx) {
   const stats = {
     sunEl: sun.el, sunAz: sun.az,
     spotClimb: mean(best, x => x.vz), spotCeil: mean(best, x => x.ceil), cuFrac: mean(best, x => x.cu),
-    nSpots: out.filter(s => s.prob >= 0.5).length, nAll: out.length,
+    nSpots: out.filter(s => s.prob >= 0.3 && s.vz >= 0.5).length, nAll: out.length,
     ceilLo: ceils.length ? ceils[Math.floor(ceils.length * 0.25)] : 0,
     ceilHi: ceils.length ? ceils[Math.floor(ceils.length * 0.9)] : 0,
     ceilMed: ceils.length ? ceils[Math.floor(ceils.length * 0.5)] : 0,
@@ -970,15 +1099,14 @@ export function computeHour(T, W, idx) {
   const wave = stats.wave.idx > 0.25 ? waveField(T, stats.wave) : null;
   const ridge = ridgeField(T, S, sun, day);
   stats.ridge = ridge.stats;
-  return { kApi: SH0.kApi, H: Hreg, Hloc, top, ceil, cu, climb, conv: cidx, Q, zl: zlA, fw: fwA, ua, va, flow: fl, spots: out, stats, S, SN, wave, ridge: ridge.vz, ridgeMin: ridge.umin };
+  return { kApi: SH0.kApi, soir, matin, H: Hreg, Hloc, top, ceil, cu, climb, conv: cidx, Q, zl: zlA, fw: fwA, ua, va, flow: fl, spots: out, stats, S, SN, wave, ridge: ridge.vz, ridgeMin: ridge.umin };
 }
 
 /**
- * Fiabilité relative. Les jours forts, presque tous les tirages donnent un thermique exploitable (P_dév ≈ 1) et l'ancienne
- * probabilité ne reflétait plus que le facteur de site, hypothétique : 600 pompes au-dessus de 75 %. On classe donc chaque
- * pompe parmi ses voisines à moins de relR (rang du facteur de site, puis de la Vz), avec un a priori de 2 pompes moyennes
- * pour les secteurs presque vides, et P = P_dév × (relProb[0] + (relProb[1] - relProb[0]) × rang).
- * Chaque secteur garde ses pompes les plus sûres ; une journée faible reste faible par P_dév. À recaler sur les traces IGC.
+ * Fiabilité = fréquence relevée. Quand un planeur passe à moins de 500 m d'une pompe prévue, assez bas pour en avoir
+ * l'usage, s'arrête-t-il pour spiraler ? Régression logistique sur l'attrait de l'emplacement (PARAM.use), vérifiée sur des
+ * jours exclus ; réduite quand peu de tirages donnent un thermique exploitable (journée faible).
+ * sure : ancien classement parmi les voisines à moins de relR, gardé pour les bilans internes (plafond médian, cumulus…).
  */
 function relativeProb(spots, dx) {
   const R2 = (PARAM.relR / dx) ** 2, [a, b] = PARAM.relProb, k0 = 2;
@@ -987,13 +1115,16 @@ function relativeProb(spots, dx) {
     for (const o of spots) {
       if ((o.i - s.i) ** 2 + (o.j - s.j) ** 2 > R2 || o === s) continue;
       tot++;
-      if (o.psite < s.psite || (o.psite === s.psite && o.vz < s.vz)) below++;
+      if (o.site < s.site || (o.site === s.site && o.vz < s.vz)) below++;
     }
     s.rank = (below + 0.5 * k0) / (tot + k0);
     s.nSector = tot + 1;
     s.pabs = s.prob;
   }
-  for (const s of spots) s.prob = Math.min(0.95, Math.max(0.02, s.pdev * (a + (b - a) * s.rank)));
+  for (const s of spots) {
+    s.sure = Math.min(0.95, Math.max(0.02, s.pdev * (a + (b - a) * s.rank)));
+    s.prob = Math.min(0.75, 1 / (1 + Math.exp(-(PARAM.use[0] + PARAM.use[1] * s.site)))) * Math.min(1, s.pdev / 0.9);
+  }
 }
 
 /** Pour chaque aérodrome : meilleure pompe à moins de 10 km, pompe basse la plus proche, plafond local, vent au sol et vers 1 500 m. */
@@ -1001,7 +1132,7 @@ function fieldSummary(T, S, spots) {
   const { meta } = T, { nx, ny, dx } = meta;
   return meta.places.filter(f => f.kind === "field").map(f => {
     const [ci, cj] = latLonCell(meta, f.lat, f.lon), i = Math.max(0, Math.min(nx - 1, ci)), j = Math.max(0, Math.min(ny - 1, cj)), p = j * nx + i, z = T.elev[p];
-    const near = spots.map(s => ({ s, d: Math.hypot(s.i - i, s.j - j) * dx })).filter(x => x.d <= 10000 && x.s.prob >= 0.4);
+    const near = spots.map(s => ({ s, d: Math.hypot(s.i - i, s.j - j) * dx })).filter(x => x.d <= 10000 && x.s.sure >= 0.4);
     const pick = x => x && { vz: x.s.vz, prob: x.s.prob, ceil: x.s.ceil, d: x.d, elev: x.s.elev, bank: x.s.bank, az: Math.atan2(x.s.i - i, j - x.s.j) * 180 / Math.PI };
     const best = near.reduce((m, x) => (!m || x.s.vz * x.s.prob > m.s.vz * m.s.prob ? x : m), null);
     const low = near.filter(x => x.s.elev < z + 700 && x.d <= 6000).reduce((m, x) => (!m || x.d < m.d ? x : m), null);
@@ -1016,7 +1147,7 @@ function fieldSummary(T, S, spots) {
  * Niveau 0 : rien ; 1 : cumulus épais, étalements ou surdéveloppements possibles ; 2 : congestus, averses ou orages probables.
  */
 function overDev(spots, S) {
-  const d = spots.filter(s => s.cu && s.prob >= 0.5).map(s => s.depth).sort((a, b) => a - b);
+  const d = spots.filter(s => s.cu && s.sure >= 0.5).map(s => s.depth).sort((a, b) => a - b);
   const depth = d.length >= 5 ? d[Math.floor(d.length * 0.75)] : 0, cape = Math.max(0, ...S.cape.filter(x => x === x));
   const level = depth > 3500 || cape > 1200 ? 2 : depth > 2200 || cape > 600 ? 1 : 0;
   return { level, depth, cape, frac: spots.length ? d.length / spots.length : 0 };
@@ -1137,6 +1268,7 @@ function meanWind(S, l) {
  */
 export function feedAnalysis(T, F, i, j) {
   const { nx, ny, dx } = T.meta, S = F.S, p0 = j * nx + i;
+  useLattice(T, S.box);
   const RW = Math.round(9000 / dx);
   const i0 = Math.max(0, i - RW), i1 = Math.min(nx, i + RW + 1), j0 = Math.max(0, j - RW), j1 = Math.min(ny, j + RW + 1);
   const w = i1 - i0, h = j1 - j0;
@@ -1187,66 +1319,59 @@ export function feedAnalysis(T, F, i, j) {
   const amb = microMet(T, p0, ...(() => { const l = Math.min(NZ - 1, Math.round((z + 200) / DZ)); return [prof4(T, S.uu, p0, l), prof4(T, S.vv, p0, l)]; })());
   const raster = new Uint8Array(w * h);
   for (let q = 0; q < w * h; q++) raster[q] = cmax > 0 ? Math.round(255 * Math.sqrt(contrib[q] / cmax)) : 0;
-  return { i0, j0, w, h, raster, paths, total, rose, speeds, dirs, ambient: amb, vzNow: vzAt(best(fl), Math.hypot(...amb)) };
+  // même force du jour que la carte
+  const now = vzAt(best(fl), Math.hypot(...amb)), depth = F.cu[p0] ? Math.max(0, F.top[p0] - F.zl[p0]) : 0, cal = v => F.soir * dayForce(v, F.ceil[p0], depth, F.kApi, F.matin);
+  return { i0, j0, w, h, raster, paths, total, rose: rose.map(r => r.map(cal)), speeds, dirs, ambient: amb, vzNow: cal(now) };
 }
 
+/** Rayon médian relevé (m) d'une pompe à la hauteur h au-dessus du sol, et force relative à la fraction f de la montée. */
+export function realRadius(h) {
+  const A = PARAM.shape.R;
+  if (h <= A[0][0]) return A[0][1];
+  for (let k = 1; k < A.length; k++) if (h <= A[k][0]) { const t = (h - A[k - 1][0]) / (A[k][0] - A[k - 1][0]); return A[k - 1][1] + t * (A[k][1] - A[k - 1][1]); }
+  return A[A.length - 1][1];
+}
+function realProfile(f) {
+  const P = PARAM.shape.prof, x = Math.min(P.length - 1, Math.max(0, f * P.length - 0.5)), k = Math.min(P.length - 2, Math.floor(x));
+  return P[k] + (x - k) * (P[k + 1] - P[k]);
+}
+/** Air rencontré en moyenne sur un cercle de rayon r dont le centre est à d du cœur, pour w = exp(-ρ²/R²). */
+function circleMean(r, d, R) {
+  const x = 2 * r * d / (R * R), i0 = 1 + x * x / 4 + x ** 4 / 64 + x ** 6 / 2304;
+  return Math.exp(-(r * r + d * d) / (R * R)) * i0;
+}
 /**
- * Structure d'une pompe pour la vue en 3 dimensions : relief autour, colonne (vitesse au cœur, rayon, dérive) de 25 niveaux,
- * anneau de descendance, Vz selon l'inclinaison, turbulence, points d'où l'air part vraiment.
- * Anneau de descendance : chaque composante gaussienne w e^(-r²/R²) rend la part ringFrac de son débit πR²w dans un
- * anneau gaussien centré à 1,6 R, de demi-largeur 0,4 R (amplitude 0,44 · ringFrac · w).
+ * Structure d'une pompe pour la vue en 3 dimensions. La force (Vz au vario) et le plafond sont ceux de la carte ; la forme
+ * (rayon, profil le long de la montée, erreur de centrage) est celle relevée dans les spirales (PARAM.shape), et non plus
+ * celle des formules d'Allen et du panache, qui donnaient près du sol un jet bien trop étroit et trop rapide.
  */
 export function pumpStructure(T, F, i, j) {
   const { nx, ny, dx } = T.meta, p = j * nx + i, S = F.S;
-  const spot = F.spots.find(s => s.i === i && s.j === j);
+  useLattice(T, S.box);
+  const spot = F.spots.find(s => s.i === i && s.j === j), sh = PARAM.shape;
   const z0 = T.elev[p], zb = Math.min(z0, T.zs[p]), zi = Math.max(250, F.top[p] - zb);
-  const H = F.H[p], hf = heatFlat(H), wstar = Math.cbrt(9.81 / 300 * H * hf / 1105 * zi), kf = reliefGain(z0), fw = (F.fw[p] || 1) * strengthGain(z0, T.plain[p]);
-  const Qs = spot ? spot.qs : F.Q[p], B = plumeFlux(G_RCP * Qs) * hf;
-  const ceil = spot ? spot.ceil : F.ceil[p];
-  const ring = PARAM.ringFrac * 0.44;
-  const wAt = (L, r) => {
-    let w = L.wA * Math.exp(-(r * r) / (L.RA * L.RA)) + L.wP * Math.exp(-(r * r) / (L.RP * L.RP));
-    w -= ring * L.wA * Math.exp(-(((r - 1.6 * L.RA) / (0.4 * L.RA)) ** 2)) + ring * L.wP * Math.exp(-(((r - 1.6 * L.RP) / (0.4 * L.RP)) ** 2));
-    return w * fw;
-  };
-  // colonne : du sol au plafond, avec la dérive due au vent (temps de montée de l'air au cœur)
+  const Qs = spot ? spot.qs : F.Q[p], ceil = Math.max(z0 + 150, spot ? spot.ceil : F.ceil[p]), vz = spot ? spot.vz : F.climb[p];
+  // vitesse au cœur : celle qui donne la Vz de la carte à un pilote moyen (spirale à 35°, centrée à sh.off près)
+  const mid = 0.5 * (z0 + ceil), Rm = realRadius(mid - z0), c35 = circle(35);
+  const W0 = Math.max(0, vz + c35.sink) / circleMean(c35.R, sh.off, Rm);
   const NL = 24, levels = [];
   let x = 0, y = 0;
   for (let k = 0; k <= NL; k++) {
-    // (sous 8 % de la couche, le panache idéal surestime la vitesse près de son origine : on garde la valeur à 8 %)
-    const z = z0 + (Math.max(z0 + 100, ceil) - z0) * k / NL, zr = Math.min(0.97, Math.max(0.08, (z - zb) / zi));
-    const L = layer(wstar, zi, B, kf, 1, 1, zr);
+    const f = k / NL, z = z0 + (ceil - z0) * f, R = realRadius(z - z0), core = W0 * realProfile(f);
     const l = Math.min(NZ - 1, Math.max(0, Math.round(z / DZ))), u = prof4(T, S.uu, p, l), v = prof4(T, S.vv, p, l);
-    // rayon utile : où l'air monte encore à la moitié de la vitesse au cœur ; bord : où il ne monte plus
-    const core = wAt(L, 0);
-    let rHalf = 0, rEdge = 0, rSink = 0, wMin = 0;
-    for (let r = 5; r <= 600; r += 5) {
-      const w = wAt(L, r);
-      if (!rHalf && w < core / 2) rHalf = r;
-      if (!rEdge && w < 0) rEdge = r;
-      if (w < wMin) { wMin = w; rSink = r; }
-    }
-    // inclinaison : meilleure spirale à ce niveau
     let best = null;
-    for (let deg = 25; deg <= 60; deg += 5) { const c = circle(deg), vz = wAt(L, c.R) - c.sink; if (!best || vz > best.vz) best = { deg, vz, R: c.R }; }
-    levels.push({ z, x, y, u, v, core, rHalf, rEdge: rEdge || 600, rSink, wMin, wA: L.wA * fw, RA: L.RA, wP: L.wP * fw, RP: L.RP, best });
-    if (k < NL) { const dz = (Math.max(z0 + 100, ceil) - z0) / NL, dt = dz / Math.max(1.5, core * 0.7); x += PARAM.kDrift * u * dt; y += PARAM.kDrift * v * dt; }   // dérive mesurée : 0,6 × vent prévu
+    for (let deg = 25; deg <= 60; deg += 5) { const c = circle(deg), w = core * circleMean(c.R, sh.off, R) - c.sink; if (!best || w > best.vz) best = { deg, vz: w, R: c.R }; }
+    levels.push({ z, x, y, u, v, core, R, rHalf: R * Math.sqrt(Math.LN2), rLo: R * sh.quart[0], rHi: R * sh.quart[1], best });
+    if (k < NL) { const dt = (ceil - z0) / NL / Math.max(0.7, 0.5 * core); x += PARAM.kDrift * u * dt; y += PARAM.kDrift * v * dt; }
   }
-  // Vz selon l'inclinaison, moyenne sur la bande où l'on spirale (30 à 70 % de la couche, comme la carte)
-  const band = PARAM.heights.map(zr => layer(wstar, zi, B, kf, 1, 1, zr));
+  // Vz selon l'inclinaison à mi-hauteur : pompe de largeur médiane, étroite et large (quartiles), même air au cœur
   const banks = [];
   for (let deg = 25; deg <= 60; deg += 2.5) {
-    const c = circle(deg);
-    const air = band.reduce((s, L) => s + wAt(L, c.R), 0) / band.length;
-    // turbulence ressentie : écart de vitesse verticale entre les deux bouts d'aile (15 m) sur ce cercle
-    const grad = band.reduce((s, L) => s + Math.abs(wAt(L, c.R + 7.5) - wAt(L, c.R - 7.5)), 0) / band.length;
-    banks.push({ deg, V: c.V, R: c.R, sink: c.sink, vz: air - c.sink, wing: grad });
+    const c = circle(deg), at = R => W0 * circleMean(c.R, sh.off, R) - c.sink;
+    const g = r => W0 * Math.exp(-(r * r) / (Rm * Rm));
+    banks.push({ deg, V: c.V, R: c.R, sink: c.sink, vz: at(Rm), vzN: at(Rm * sh.quart[0]), vzW: at(Rm * sh.quart[1]), wing: Math.abs(g(c.R + 7.5) - g(c.R - 7.5)) });
   }
   const bestBank = banks.reduce((a, b) => (b.vz > a.vz ? b : a));
-  // entrée dans la pompe : plus fort écart entre bouts d'aile en traversant le bord ; descendance autour
-  const mid = band[1];
-  let edge = 0;
-  for (let r = 0; r <= 400; r += 5) edge = Math.max(edge, Math.abs(wAt(mid, r + 7.5) - wAt(mid, r - 7.5)));
   const lv = levels.filter(L => L.z > z0 + 0.2 * (ceil - z0) && L.z < z0 + 0.8 * (ceil - z0));
   const shear = lv.length > 1 ? Math.hypot(lv[lv.length - 1].u - lv[0].u, lv[lv.length - 1].v - lv[0].v) : 0;
   // relief autour (±3 km), chaleur du sol, et points de convergence qui nourrissent la pompe
@@ -1264,9 +1389,11 @@ export function pumpStructure(T, F, i, j) {
     if (wt > 0.02 * Qs) sources.push([ii, jj, wt]);
   }
   sources.sort((a, b) => b[2] - a[2]);
-  // vent près du sol au pied de la pompe : d'où arrive l'air
-  return { i, j, i0, j0, w, h, dx, elev, heat, z0, zb, zi, ceil, top: F.top[p], levels, banks, bestBank, edge, shear, Rc, Qs,
-    sources: sources.slice(0, 40), shared: spot ? spot.shared : 0, vz: spot ? spot.vz : null, bank: spot ? spot.bank : null, lid: T.lidF[p] > 0.3 ? T.lidZ[p] : 0 };
+  const o = spot || {};
+  return { i, j, i0, j0, w, h, dx, elev, heat, z0, zb, zi, ceil, top: F.top[p], levels, banks, bestBank, shear, Rc, Qs, tour: sh.tour, quart: sh.quart,
+    ceilLo: o.ceilLo ?? ceil, ceilHi: o.ceilHi ?? ceil, vzLo: o.vzLo ?? null, vzHi: o.vzHi ?? null, prob: o.prob ?? null, hist: o.hist ?? null, known: o.known ?? null,
+    ell: spot ? { ex: spot.ex, ey: spot.ey, ea: spot.ea, eb: spot.eb, eang: spot.eang } : null,
+    sources: sources.slice(0, 40), shared: spot ? spot.shared : 0, vz, lid: T.lidF[p] > 0.3 ? T.lidZ[p] : 0 };
 }
 
 /** Ombres portées : part éclairée de chaque maille (0 à 1), par balayage dans l'axe du soleil. */
@@ -1311,6 +1438,7 @@ function shadows(T, sunEl, sunAz, out) {
 /** Diagnostic en un point : profil de l'atmosphère, particule partant du sol, Vz et incertitudes. */
 export function pointSounding(T, F, i, j) {
   const { meta, elev, zs } = T, S = F.S;
+  useLattice(T, S.box);
   const p = j * meta.nx + i;
   const pr = lerp4(T, S.pRatio, p);
   const rows = [];
@@ -1327,6 +1455,7 @@ export function pointSounding(T, F, i, j) {
   const [wu, wv] = windAt(T, S, p);
   let u = null;
   if (F.climb[p] > 0) u = uncertainty({ z: z0, zb, zi: F.top[p] - zb, H: F.H[p], B: G_RCP * F.Q[p], kf: reliefGain(z0), cu: F.cu[p], zl: F.zl[p], wu, wv, fw: F.fw[p], cov: [0, 0, 0], plain: T.plain[p] }, p * 31 + 7);
+  if (u) recal(u, dayForce(u.vz, u.ceil, F.cu[p] ? Math.max(0, F.top[p] - F.zl[p]) : 0, F.kApi, F.matin) - u.vz, F.soir);
   return { rows, parcel, z0, top: F.top[p], ceil: F.ceil[p], cu: F.cu[p], climb: F.climb[p], H: F.H[p], conv: F.conv[p], Q: F.Q[p],
     wu, wv, su: F.flow.fu[p], sv: F.flow.fv[p], u, lid: T.lidF[p] > 0.3 ? T.lidZ[p] : 0,
     ridge: F.ridge && T.slope[p] / 100 >= PARAM.ridge.minSlope ? { vz: F.ridge[p] / 25, umin: F.ridgeMin[p] } : null };

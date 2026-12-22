@@ -135,16 +135,17 @@ export function dist(a, b) { return Math.hypot(east(a, b), north(a, b)); }
 
 /**
  * Comparaison avec la prévision. spotsAt(h) : pompes prévues à l'heure locale h (avec lat, lon, ex, ey, ea, eb, eang).
+ * inZone(T) : la spirale est-elle dans la zone calculée ? Pompes de moins de pMin de fiabilité ignorées.
  * Pour chaque spirale avec du gain : pompe prévue la plus proche (et dans l'ellipse ?). Pour chaque pompe prévue survolée
  * en vol plané sous son plafond, sans spirale à moins de 1,2 km dans les 5 min : « passée sans spiraler ».
  */
-export function compareFlight(F, th, spotsAt) {
+export function compareFlight(F, th, spotsAt, inZone = () => true, pMin = 0.15) {
   const rows = [];
   for (const T of th) {
-    const S = spotsAt(Math.round(T.h));
+    const S = inZone(T) ? spotsAt(Math.round(T.h)) : null;
     if (!S) { rows.push({ T, s: null }); continue; }
     let best = null, bd = 1e9;
-    for (const s of S) { const d = dist(T, s); if (d < bd) { bd = d; best = s; } }
+    for (const s of S) { if (s.prob < pMin) continue; const d = dist(T, s); if (d < bd) { bd = d; best = s; } }
     let inside = false;
     if (best) {
       const c = { lat: best.lat + best.ey / 111320, lon: best.lon + best.ex / (111320 * Math.cos(best.lat * D2R)) };
@@ -161,7 +162,7 @@ export function compareFlight(F, th, spotsAt) {
     if (!S) continue;
     for (const s of S) {
       const key = h + ":" + s.i + ":" + s.j;
-      if (seen.has(key) || s.prob < 0.25 || dist(P[k], s) > 400) continue;
+      if (seen.has(key) || s.prob < pMin || dist(P[k], s) > 500) continue;
       if (P[k].alt > s.ceil - 300 || P[k].alt < s.elev + 100) continue;
       seen.add(key);
       const used = th.some(T => Math.abs((T.t0 + T.t1) / 2 - P[k].t) < 300 && dist(T, s) < 1200);
@@ -177,17 +178,19 @@ export function flightStats(cmp) {
   const n = R.length, mean = a => a.reduce((x, y) => x + y, 0) / a.length;
   const st = { n, all: cmp.rows.length };
   if (n) {
-    const o = R.map(r => r.T.climb), m = R.map(r => r.s.vz), om = mean(o), mm = mean(m);
+    const o = R.map(r => r.T.avg ?? r.T.climb), m = R.map(r => r.s.vz), om = mean(o), mm = mean(m);
     st.bias = mean(m.map((x, k) => x - o[k]));
     st.rms = Math.sqrt(mean(m.map((x, k) => (x - o[k]) ** 2)));
     st.rmsConst = Math.sqrt(mean(o.map(x => (x - om) ** 2)));
     const cov = mean(o.map((x, k) => (x - om) * (m[k] - mm))), so = Math.sqrt(mean(o.map(x => (x - om) ** 2))), sm = Math.sqrt(mean(m.map(x => (x - mm) ** 2)));
     st.corr = so > 0 && sm > 0 ? cov / (so * sm) : 0;
-    st.within1 = R.filter(r => r.d < 1000).length / n;
-    st.inside = R.filter(r => r.inside).length / n;
     st.ceilBias = mean(R.map(r => r.s.ceil - r.T.top));
   }
-  const bins = [[0.25, 0.5], [0.5, 0.75], [0.75, 1.01]].map(([lo, hi]) => {
+  // emplacement : sur toutes les spirales de la zone calculée, proches ou non d'une pompe prévue
+  const Z = cmp.rows.filter(r => r.s && r.T.gain >= 150);
+  st.nz = Z.length;
+  if (st.nz) { st.within1 = Z.filter(r => r.d < 1000).length / st.nz; st.inside = Z.filter(r => r.inside).length / st.nz; }
+  const bins = [[0.15, 0.25], [0.25, 0.35], [0.35, 1.01]].map(([lo, hi]) => {
     const p = cmp.passed.filter(x => x.s.prob >= lo && x.s.prob < hi);
     return { lo, hi, n: p.length, used: p.filter(x => x.used).length };
   });

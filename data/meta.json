@@ -1,13 +1,19 @@
 {
- "nx": 881,
- "ny": 1022,
+ "nx": 996,
+ "ny": 1320,
  "dx": 150.0,
  "lat0": 45.64,
  "lon0": 6.35,
- "west": 5.38,
- "east": 7.079819879813005,
- "south": 44.82133997812659,
- "north": 46.2,
+ "west": 5.298964319010049,
+ "east": 7.2206676110574435,
+ "south": 44.620341599203755,
+ "north": 46.400998378922836,
+ "lattice0": {
+  "west": 5.38,
+  "east": 7.079819879813005,
+  "south": 44.82133997812659,
+  "north": 46.2
+ },
  "places": [
   {
    "name": "Nivolet",
@@ -248,6 +254,69 @@
    "alt": 4055
   },
   {
+   "name": "Obiou",
+   "lat": 44.7748,
+   "lon": 5.84017,
+   "kind": "peak",
+   "alt": 2699
+  },
+  {
+   "name": "La Meije",
+   "lat": 45.00548,
+   "lon": 6.31673,
+   "kind": "peak",
+   "alt": 3756
+  },
+  {
+   "name": "Grande Casse",
+   "lat": 45.40477,
+   "lon": 6.8261,
+   "kind": "peak",
+   "alt": 3791
+  },
+  {
+   "name": "Mont Pourri",
+   "lat": 45.52753,
+   "lon": 6.8589,
+   "kind": "peak",
+   "alt": 3664
+  },
+  {
+   "name": "Dents du Midi",
+   "lat": 46.16155,
+   "lon": 6.92257,
+   "kind": "peak",
+   "alt": 3052
+  },
+  {
+   "name": "Dent d'Oche",
+   "lat": 46.35311,
+   "lon": 6.73156,
+   "kind": "peak",
+   "alt": 2129
+  },
+  {
+   "name": "Roc d'Enfer",
+   "lat": 46.18988,
+   "lon": 6.61001,
+   "kind": "peak",
+   "alt": 2132
+  },
+  {
+   "name": "Crêt de la Neige",
+   "lat": 46.27352,
+   "lon": 5.94629,
+   "kind": "peak",
+   "alt": 1705
+  },
+  {
+   "name": "Reculet",
+   "lat": 46.25733,
+   "lon": 5.92892,
+   "kind": "peak",
+   "alt": 1681
+  },
+  {
    "name": "Grenoble",
    "lat": 45.1885,
    "lon": 5.7245,
@@ -273,7 +342,7 @@
    "lat": 45.676,
    "lon": 6.393,
    "kind": "town",
-   "alt": 348
+   "alt": 347
   },
   {
    "name": "Aix-les-Bains",
@@ -350,21 +419,21 @@
    "lat": 44.903,
    "lon": 5.788,
    "kind": "town",
-   "alt": 867
+   "alt": 863
   },
   {
    "name": "Le Châtelard",
    "lat": 45.687,
    "lon": 6.137,
    "kind": "town",
-   "alt": 768
+   "alt": 769
   },
   {
    "name": "Saint-Pierre-de-Chartreuse",
    "lat": 45.343,
    "lon": 5.816,
    "kind": "town",
-   "alt": 887
+   "alt": 891
   },
   {
    "name": "Challes-les-Eaux",
@@ -385,14 +454,70 @@
    "lat": 45.217,
    "lon": 5.85,
    "kind": "field",
-   "alt": 217
+   "alt": 218
+  },
+  {
+   "name": "Morestel",
+   "lat": 45.6878,
+   "lon": 5.4536,
+   "kind": "field",
+   "alt": 236
+  },
+  {
+   "name": "Annemasse",
+   "lat": 46.192,
+   "lon": 6.2683,
+   "kind": "field",
+   "alt": 487
+  },
+  {
+   "name": "Genève",
+   "lat": 46.2044,
+   "lon": 6.1432,
+   "kind": "town",
+   "alt": 378
+  },
+  {
+   "name": "Thonon-les-Bains",
+   "lat": 46.3706,
+   "lon": 6.4797,
+   "kind": "town",
+   "alt": 435
+  },
+  {
+   "name": "Bourg-d'Oisans",
+   "lat": 45.055,
+   "lon": 6.03,
+   "kind": "town",
+   "alt": 724
+  },
+  {
+   "name": "Modane",
+   "lat": 45.202,
+   "lon": 6.673,
+   "kind": "town",
+   "alt": 1072
+  },
+  {
+   "name": "Bourg-Saint-Maurice",
+   "lat": 45.618,
+   "lon": 6.769,
+   "kind": "town",
+   "alt": 833
+  },
+  {
+   "name": "Mens",
+   "lat": 44.817,
+   "lon": 5.752,
+   "kind": "town",
+   "alt": 779
   },
   {
    "name": "Albertville (aérodrome)",
    "lat": 45.6275,
    "lon": 6.3297,
    "kind": "field",
-   "alt": 317
+   "alt": 313
   },
   {
    "name": "Sallanches Mont-Blanc",
@@ -402,5 +527,7 @@
    "alt": 537
   }
  ],
- "dataVersion": "202611181900"
+ "dataVersion": "202612220035",
+ "curvMax": 0.155849,
+ "slopeMax": 0.686818
 }
