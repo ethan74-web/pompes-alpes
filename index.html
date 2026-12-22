@@ -81,7 +81,7 @@
         <canvas id="cmpChart" width="640" height="620" aria-label="Comparaison des modèles heure par heure"></canvas>
         <p id="cmpVerdict" class="summary"></p>
         <canvas id="cmpEmagram" width="640" height="420" aria-label="Profils de température des modèles" hidden></canvas>
-        <p class="hint">Même calcul de pompes avec les données de chaque modèle, à 9, 11, 13, 15 et 17 h. Le service météo gratuit limite le nombre de requêtes par minute : la comparaison prend 2 à 3 minutes. Un modèle très éloigné des autres est à prendre avec méfiance ; si tous divergent, la journée est incertaine. Cliquez sur la carte avant de comparer pour superposer les profils de température des modèles en ce point.</p>
+        <details class="plus"><summary>Comment lire la comparaison</summary><p class="hint">Même calcul de pompes avec les données de chaque modèle, à 9, 11, 13, 15 et 17 h. Le service météo gratuit limite le nombre de requêtes par minute : la comparaison prend 2 à 3 minutes. Un modèle très éloigné des autres est à prendre avec méfiance ; si tous divergent, la journée est incertaine. Cliquez sur la carte avant de comparer pour superposer les profils de température des modèles en ce point.</p></details>
       </section>
 
       <section data-tab="jour">
@@ -100,9 +100,9 @@
           <h2>Terrain</h2>
           <select id="field" aria-label="Aérodrome"></select>
         </div>
-        <p id="fieldText" class="summary"></p>
+        <div id="fieldText" class="facts"></div>
         <canvas id="fieldChart" width="640" height="200" aria-label="Pompes près du terrain heure par heure"></canvas>
-        <button id="ensBtn" type="button" class="big">Dispersion de l'ensemble ECMWF (51 prévisions)</button>
+        <button id="ensBtn" type="button" class="big">Incertitude du jour (51 prévisions)</button>
         <p id="ensText" class="summary"></p>
         <canvas id="ensChart" width="640" height="300" hidden aria-label="Sommet des thermiques selon les 51 membres de l'ensemble"></canvas>
       </section>
@@ -115,13 +115,14 @@
         <div id="baseBox" hidden>
           <div class="row"><label class="grow">Pilote <select id="volPilot" class="grow"></select></label></div>
           <div class="row"><label class="grow">Vol <select id="volSel" class="grow"></select></label></div>
-          <p class="hint">Vols de la base qui a servi à recaler le modèle. Choisissez-en un : la prévision du jour est recalculée, puis ▶ rejoue le vol en accéléré avec les pompes prévues heure par heure, sur la carte ou en 3D.</p>
+          <details class="plus"><summary>Comment ça marche</summary><p class="hint">Vols de la base qui a servi à recaler le modèle. Choisissez-en un : la prévision du jour est recalculée, puis ▶ rejoue le vol en accéléré avec les pompes prévues heure par heure, sur la carte ou en 3D.</p></details>
         </div>
         <label class="filepick">Ou votre trace IGC (WeGlide, SeeYou…) <input type="file" id="igc" accept=".igc,.IGC" multiple></label>
+        <p class="hint">La trace reste dans votre navigateur, elle n'est envoyée nulle part.</p>
         <div id="flightList" class="flightlist"></div>
         <p id="flightText" class="summary"></p>
         <div id="flightTable" class="tbl"></div>
-        <p class="hint">La trace est lue dans votre navigateur, elle n'est envoyée nulle part. Chaque spirale (au moins 1,5 tour et 40 s) est comparée à la pompe prévue la plus proche à la même heure. Les pompes survolées en plané sous leur plafond, sans spirale à moins de 1,2 km, sont « passées sans spiraler » : à confirmer, car on peut aussi les avoir manquées, cherchées au mauvais endroit, ou ne pas en avoir eu besoin.</p>
+        <details class="plus"><summary>Comment la trace est comparée</summary><p class="hint">Chaque spirale (au moins 1,5 tour et 40 s) est comparée à la pompe prévue la plus proche à la même heure. Les pompes survolées en plané sous leur plafond, sans spirale à moins de 1,2 km, sont « passées sans spiraler » : à confirmer, car on peut aussi les avoir manquées, cherchées au mauvais endroit, ou ne pas en avoir eu besoin.</p></details>
       </section>
 
       <section data-tab="carte">
@@ -144,7 +145,7 @@
           <label for="minProb">Pompes affichées : fiabilité ≥ <output id="minProbLabel">15 %</output> <span id="spotCount" class="muted"></span></label>
           <input type="range" id="minProb" min="0" max="50" step="5" value="15" aria-label="Fiabilité minimale des pompes affichées">
           <button id="exportCup" type="button" class="big">Exporter les pompes du jour (SeeYou, XCSoar)</button>
-          <p class="hint">Fichier de points .cup : les pompes au-dessus du seuil, regroupées sur la journée (10 h – 19 h), avec Vz, plafond, heures et inclinaison dans la description. Vue d'ensemble : seulement les pompes principales (une tous les 7 km environ). Zoomez pour les voir toutes, avec leur zone.</p>
+          <details class="plus"><summary>Que contient le fichier</summary><p class="hint">Fichier de points .cup : les pompes au-dessus du seuil, regroupées sur la journée (10 h – 19 h), avec Vz, plafond, heures et inclinaison dans la description. Vue d'ensemble : seulement les pompes principales (une tous les 7 km environ). Zoomez pour les voir toutes, avec leur zone.</p></details>
         </div>
         <div class="row">
           <label class="grow">Opacité <input type="range" id="opacity" min="20" max="100" value="72"></label>
@@ -166,25 +167,33 @@
 
       <section id="pointBox" data-tab="point" hidden>
         <div class="row between"><h2 id="pointTitle">Point</h2><button id="pointClose" type="button" aria-label="Fermer">✕</button></div>
+        <div id="pointTiles" class="tiles3d"></div>
         <p id="pointText" class="summary"></p>
-        <button id="open3d" type="button" class="big" hidden>Voir la pompe en 3D : vitesses, inclinaison, turbulence</button>
-        <div id="feedBox" hidden>
-          <h3 class="sub">Alimentation de la pompe</h3>
-          <p id="feedText" class="summary"></p>
+        <button id="open3d" type="button" class="big" hidden>Voir la pompe en 3D</button>
+        <details id="feedBox" class="plus" hidden>
+          <summary>Effet du vent sur la pompe</summary>
+          <p id="feedText"></p>
           <canvas id="rose" width="560" height="560" aria-label="Vz de la pompe selon la direction et la force du vent"></canvas>
-          <p class="hint">Sur la carte : zone d'où vient l'air chaud qui nourrit la pompe (plus c'est clair, plus elle compte) et trajets de l'air près du sol (brises de pente + vent). La rose donne la Vz attendue dans la pompe si le vent près du relief venait de chaque direction, de 0 à 40 km/h (du centre vers l'extérieur) ; le point blanc marque le vent prévu. Comparez avec les balises en temps réel.</p>
-        </div>
-        <canvas id="emagram" width="640" height="420" aria-label="Profil vertical de température"></canvas>
-        <p class="hint">Vz : le vario moyen (intégrateur sur 30 s, une fois centré) du planeur choisi (polaire approchée) qui spirale comme il faut — 35° dans une pompe large, 45° ou 55° dans une pompe étroite, à une vitesse adaptée —, moyenne entre 30 et 70 % de la hauteur de la couche convective. Les fourchettes couvrent 95 % des cas simulés.</p>
-        <p class="hint">Trait plein : température de l'air · tirets bleus : point de rosée · tirets orange : particule partant du sol · bande orange : couche brassée par les thermiques. Le sommet est l'altitude où la particule, qui se mélange peu à peu à l'air ambiant, n'est plus plus légère que lui : un couvercle d'inversion l'arrête.</p>
+          <p class="hint">Couleur : vario attendu si le vent venait de cette direction, de 0 km/h au centre à 40 au bord. Point blanc : vent prévu. Sur la carte, en bleu : d'où vient l'air de la pompe.</p>
+        </details>
+        <details class="plus">
+          <summary>Profil de température</summary>
+          <canvas id="emagram" width="640" height="460" aria-label="Profil vertical de température"></canvas>
+          <p class="hint">Trait plein : température · tirets bleus : point de rosée · tirets orange : bulle d'air partant du sol, qui monte tant qu'elle est plus chaude que l'air autour · bande orange : couche brassée par les thermiques.</p>
+        </details>
+        <details class="plus">
+          <summary>Tous les chiffres</summary>
+          <p id="pointMore"></p>
+          <p class="hint">Vario : moyenne sur 30 s, une fois centré, avec le planeur choisi et une inclinaison adaptée à la pompe. Fourchettes : 95 % des cas.</p>
+        </details>
       </section>
 
       <section class="about" data-tab="aide">
         <h2>Comment lire cette carte</h2>
         <p>Chaque heure, le site calcule l'énergie reçue par chaque pente de 150 m (soleil, ombres portées, nuages) et la chaleur que le sol rend à l'air. Les brises de pente et le vent, ajusté au relief, ramassent cette chaleur et la concentrent là où ils convergent : ce sont les <b>pompes</b>, plus fortes et plus étroites que les thermiques ordinaires autour.</p>
-        <p>Dans <b>Vols et rejeu</b>, choisissez un pilote et un jour (ou chargez votre trace) puis ▶ : le planeur avance en accéléré avec les pompes prévues heure par heure, sur la carte ou en 3D (relief à l'échelle, chaque pompe est une colonne du départ au plafond, penchée par le vent). Le bandeau compare en direct la Vz relevée à la pompe prévue la plus proche ; les autres planeurs du même jour volent en même temps.</p>
-        <p>Sur téléphone, les boutons du bas ouvrent les volets, et le calcul se limite à 45 km autour du terrain : c'est plus rapide. Pour toute la carte : <b>Carte → Zone calculée</b>.</p>
-        <p>L'<b>ellipse</b> est la zone où l'on a 95 % de chances de trouver le thermique en spiralant ; elle s'allonge dans le sens où le modèle hésite (le long d'une crête, sous le vent). La <b>fiabilité</b> est une fréquence relevée sur les vols : la part des planeurs passés à moins de 500 m d'une pompe semblable qui se sont arrêtés pour y spiraler. En moyenne, un sur quatre : <b>40 % est donc un très bon emplacement</b>. Elle dépend du relief, de la chaleur du sol et des spirales des vols passés au même endroit. Le curseur n'affiche que les pompes au-dessus du seuil choisi. Cliquez sur une pompe pour la voir en 3D (vitesses selon l'altitude, inclinaison conseillée, turbulence) ; au-dessus de 3 m/s, vous voyez aussi d'où vient son air et ce qu'elle devient selon le vent.</p>
+        <details class="plus"><summary>Rejouer un vol</summary><p>Dans <b>Vols et rejeu</b>, choisissez un pilote et un jour (ou chargez votre trace) puis ▶ : le planeur avance en accéléré avec les pompes prévues heure par heure, sur la carte ou en 3D (relief à l'échelle, chaque pompe est une colonne du départ au plafond, penchée par le vent). Le bandeau compare en direct la Vz relevée à la pompe prévue la plus proche ; les autres planeurs du même jour volent en même temps.</p></details>
+        <details class="plus"><summary>Sur téléphone</summary><p>Sur téléphone, les boutons du bas ouvrent les volets, et le calcul se limite à 45 km autour du terrain : c'est plus rapide. Pour toute la carte : <b>Carte → Zone calculée</b>.</p></details>
+        <details class="plus"><summary>Cercles, fiabilité et clic sur une pompe</summary><p>Le <b>cercle</b> autour d'une pompe est la zone où l'on a 95 % de chances de trouver le thermique en spiralant ; elle s'allonge dans le sens où le modèle hésite (le long d'une crête, sous le vent). La <b>fiabilité</b> est une fréquence relevée sur les vols : la part des planeurs passés à moins de 500 m d'une pompe semblable qui se sont arrêtés pour y spiraler. En moyenne, un sur quatre : <b>40 % est donc un très bon emplacement</b>. Elle dépend du relief, de la chaleur du sol et des spirales des vols passés au même endroit. Le curseur n'affiche que les pompes au-dessus du seuil choisi. Cliquez sur une pompe pour la voir en 3D (vitesses selon l'altitude, inclinaison conseillée, turbulence) ; au-dessus de 3 m/s, vous voyez aussi d'où vient son air et ce qu'elle devient selon le vent.</p></details>
         <p class="warn">Modèle expérimental, recalé sur 281 traces de vol de huit pilotes de Challes et Morestel. La force de la journée est assez bien suivie ; celle d'une pompe précise reste incertaine (± 0,8 m/s), et l'emplacement aussi : un peu moins d'une spirale sur deux a lieu à moins de 1 km d'une pompe affichée. Une prévision vaut presque autant un ou deux jours avant que le jour même, nettement moins à trois jours. Il ne remplace ni un briefing météo ni votre jugement en vol.</p>
         <p class="credits">Météo : <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0). Relief : SRTM (NASA). Nature du sol : © ESA WorldCover project 2021, données Copernicus Sentinel modifiées (CC BY 4.0). Fonds : © OpenStreetMap, OpenTopoMap. Balises : vent © contributeurs du réseau <a href="https://openwindmap.org" target="_blank" rel="noopener">OpenWindMap</a>.</p>
         <a class="theory" href="theorie.html">Le modèle en détail</a>

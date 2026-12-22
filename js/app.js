@@ -996,21 +996,18 @@ const dirFrom = (u, v) => (Math.atan2(-u, -v) * 180 / Math.PI + 360) % 360;
 function drawField() {
   const name = $("field").value;
   const get = h => { const X = st.hours.get(h); return X && X.stats.fields ? X.stats.fields.find(f => f.name === name) : null; };
-  const F = get(st.hour), short = name.replace(/ \(.*\)/, "");
+  const F = get(st.hour);
   const side = d => { const c = cardinal((d + 360) % 360); return c === "est" || c === "ouest" ? "à l'" + c : "au " + c; };
-  const where = (x, what) => `${what} à ${fr(x.d / 1000)} km${x.d < 400 ? "" : " " + side(x.az)}`;
+  const where = x => `à ${fr(x.d / 1000)} km${x.d < 400 ? "" : " " + side(x.az)}`;
   if (!F) { $("fieldText").textContent = st.hours.size ? "" : "Calcul en cours…"; }
   else {
-    const w10 = Math.hypot(...F.w10), w15 = Math.hypot(...F.w15), out = [];
-    out.push(`<b>${short} à ${st.hour} h</b>`);
-    if (F.best) out.push(`${where(F.best, "Meilleure pompe")} : <b>+${fr(Math.max(0, F.best.vz))} m/s</b>, plafond ${km(F.best.ceil)} m, fiabilité ${pct(F.best.prob)}.`);
-    else out.push("Pas de pompe assez sûre à moins de 10 km.");
-    if (F.low) out.push(`${where(F.low, "Première pompe basse")} : +${fr(Math.max(0, F.low.vz))} m/s, départ vers ${km(F.low.elev)} m, ${F.low.bank}°.`);
-    out.push(`Vent au sol ${Math.round(w10 * 3.6)} km/h ${w10 > 0.5 ? du(dirFrom(...F.w10)) : ""} ; vers 1 500 m ${Math.round(w15 * 3.6)} km/h ${w15 > 0.5 ? du(dirFrom(...F.w15)) : ""}.`);
-    const ok = [];
+    const w10 = Math.hypot(...F.w10), w15 = Math.hypot(...F.w15), rows = [], ok = [];
     for (let h = H0; h <= H1; h++) { const G = get(h); if (G && G.best && G.best.vz >= 1.5) ok.push(h); }
-    if (ok.length) out.push(`Thermiques exploitables près du terrain de <b>${ok[0]} h à ${ok[ok.length - 1] + 1} h</b> (pompe ≥ 1,5 m/s à moins de 10 km).`);
-    $("fieldText").innerHTML = out.join(" ");
+    rows.push(["Créneau", ok.length ? `<b>${ok[0]} h à ${ok[ok.length - 1] + 1} h</b> (au moins 1,5 m/s)` : "aucun à 1,5 m/s ou plus"]);
+    rows.push([`Meilleure à ${st.hour} h`, F.best ? `<b>+${fr(Math.max(0, F.best.vz))} m/s</b>, plafond ${km(F.best.ceil)} m<br><small>${where(F.best)}, fiabilité ${pct(F.best.prob)}</small>` : "aucune assez sûre à moins de 10 km"]);
+    if (F.low) rows.push(["Première basse", `<b>+${fr(Math.max(0, F.low.vz))} m/s</b>, départ ${km(F.low.elev)} m<br><small>${where(F.low)}, à ${F.low.bank}°</small>`]);
+    rows.push(["Vent au sol", `${Math.round(w10 * 3.6)} km/h ${w10 > 0.5 ? du(dirFrom(...F.w10)) : ""}`], ["Vers 1 500 m", `${Math.round(w15 * 3.6)} km/h ${w15 > 0.5 ? du(dirFrom(...F.w15)) : ""}`]);
+    $("fieldText").innerHTML = rows.map(([k, v]) => `<span>${k}</span><span>${v}</span>`).join("");
   }
   const c = $("fieldChart"), g = c.getContext("2d"), Wc = c.width, Hc = c.height, cs = getComputedStyle(document.documentElement);
   g.clearRect(0, 0, Wc, Hc);
@@ -1111,7 +1108,7 @@ function askPoint(latlng, keep = false, feed = false, pump = false) {
   if (!pump) { st.pumpData = null; $("open3d").hidden = true; }
   $("pointBox").hidden = false;
   if (!keep && isPhone()) openTab("point");
-  if (!keep) $("pointText").textContent = feed ? "Calcul de l'alimentation de la pompe…" : "Calcul…";
+  if (!keep) { $("pointTiles").innerHTML = ""; $("pointText").textContent = "Calcul…"; }
   worker.postMessage({ type: "point", token: st.token, h: st.hour, i, j, feed, pump });
 }
 
@@ -1123,14 +1120,14 @@ function showPoint(D) {
     $("open3d").hidden = false;
     if (!$("pumpWin").hidden) open3D();
   }
-  $("pointText").innerHTML = u && D.climb > 0.1
-    ? `Vz au vario <b>+${fr(Math.max(0, u.vz))} m/s</b> (95 % : ${fr(Math.max(0, u.vzLo))} à ${fr(u.vzHi)}) · au cœur ${fr(u.core)} m/s<br>`
-      + `${D.cu ? "base des cumulus" : "thermique bleu, plafond utilisable"} <b>${km(u.ceil)} m</b> (${km(u.ceilLo)} à ${km(u.ceilHi)}) · sommet des thermiques ${km(D.top)} m<br>`
-      + `chances d'un thermique exploitable ici : ${pct(u.pdev)} · sol ${Math.round(D.H)} W/m² · alimentation ${fr(D.conv, 2)}`
-      + ` · air près du sol ${Math.round(s * 3.6)} km/h ${vers((Math.atan2(D.su, D.sv) * 180 / Math.PI + 360) % 360)} · vent en altitude ${Math.round(w * 3.6)} km/h ${du(windFrom(D.wu, D.wv))}`
-    : `Pas d'ascendance exploitable ici à ${st.hour} h (sol : ${Math.round(D.H)} W/m²).`;
-  if (D.ridge) $("pointText").innerHTML += `<br>vol de pente le long du relief (ligne droite, 90 km/h) : <b>${D.ridge.vz > 0 ? "+" : ""}${fr(D.ridge.vz)} m/s</b>`
-    + ` · sans soleil, il faudrait ~${D.ridge.umin} km/h de vent face à la pente (vent du modèle à la crête + 300 m)`;
+  const ok = u && D.climb > 0.1, sol = Math.round(s * 3.6), alt = Math.round(w * 3.6);
+  const tile = (n, v, d) => `<div><small>${n}</small><b>${v}</b><small>${d}</small></div>`;
+  $("pointTiles").innerHTML = (ok ? tile("Vario", `+${fr(Math.max(0, u.vz))} m/s`, `${fr(Math.max(0, u.vzLo))} à ${fr(u.vzHi)}`) + tile(D.cu ? "Base des cumulus" : "Plafond", `${km(u.ceil)} m`, `${km(u.ceilLo)} à ${km(u.ceilHi)}`) : "")
+    + tile("Vent en altitude", `${alt} km/h`, alt ? du(windFrom(D.wu, D.wv)) : "") + tile("Air près du sol", `${sol} km/h`, sol ? vers((Math.atan2(D.su, D.sv) * 180 / Math.PI + 360) % 360) : "");
+  $("pointText").innerHTML = (ok ? `Chances d'un thermique exploitable : <b>${pct(u.pdev)}</b>${D.cu ? "" : ", sans cumulus"}.` : `Pas d'ascendance exploitable ici à ${st.hour} h.`)
+    + (D.ridge && D.ridge.vz > 0.3 ? ` Vol de pente : <b>+${fr(D.ridge.vz)} m/s</b>.` : "");
+  $("pointMore").innerHTML = (ok ? `Air au cœur de la pompe : ${fr(u.core)} m/s<br>Sommet des thermiques : ${km(D.top)} m<br>` : "") + `Chaleur du sol : ${Math.round(D.H)} W/m²` + (ok ? `<br>Alimentation : ${fr(D.conv, 2)}` : "")
+    + (D.ridge ? `<br>Vol de pente en ligne droite, à 90 km/h : ${D.ridge.vz > 0 ? "+" : ""}${fr(D.ridge.vz)} m/s ; sans soleil, il faudrait ~${D.ridge.umin} km/h de vent face à la pente (vent du modèle à la crête + 300 m)` : "");
   if (D.feed) drawFeed(D.feed); else $("feedBox").hidden = true;
   drawEmagram(D);
   if (!st.keep && !isPhone()) $("pointBox").scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -1197,8 +1194,8 @@ function drawFeed(f) {
   const amb = Math.hypot(...f.ambient), ad = windFrom(...f.ambient);
   const nw = new Set(weak.map(cardinal)).size;
   $("feedText").innerHTML = `Chaleur collectée : environ ${fr(f.total / 1e9, 1)} GW, apportée par ${f.paths.length} trajets principaux.`
-    + ` Vent prévu près du relief : <b>${Math.round(amb * 3.6)} km/h ${du(ad)}</b> → Vz +${fr(Math.max(0, f.vzNow))} m/s.`
-    + (ok.length ? `<br>Par 20 km/h, la pompe tient avec un vent <b>${names(ok)}</b>.` : "")
+    + ` Vent prévu 200 m au-dessus du relief : <b>${Math.round(amb * 3.6)} km/h ${du(ad)}</b> → Vz +${fr(Math.max(0, f.vzNow))} m/s.`
+    + (ok.length === dirs.length ? "<br>Par 20 km/h, la pompe tient <b>quelle que soit la direction</b> du vent." : ok.length ? `<br>Par 20 km/h, la pompe tient avec un vent <b>${names(ok)}</b>.` : "")
     + (nw >= 6 && !ok.length ? `<br>Par 20 km/h, elle faiblit beaucoup quelle que soit la direction : pompe fragile, à prendre par vent faible.`
       : weak.length ? `<br>Elle faiblit beaucoup ou se déplace par vent <b>${names(weak)}</b> (20 km/h).` : "")
     + (st.point && st.date === isoDate(new Date()) ? liveNear(st.point.lat, st.point.lng) : "");
@@ -1225,9 +1222,8 @@ function drawRose(f) {
   for (let k = 1; k < ns; k++) { g.beginPath(); g.arc(cx, cy, (rad(k - 1) + rad(k)) / 2, 0, 2 * Math.PI); g.stroke(); }
   g.fillStyle = col("--fg"); g.font = "600 20px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
   [["N", 0], ["E", 90], ["S", 180], ["O", 270]].forEach(([t, a]) => { const r = R + 24, th = a * Math.PI / 180; g.fillText(t, cx + r * Math.sin(th), cy - r * Math.cos(th)); });
-  g.font = "14px system-ui, sans-serif"; g.fillStyle = "#0b0d0e";
-  for (let k = 1; k < ns; k++) g.fillText(String(f.speeds[k]), cx + 3, cy - rad(k) + 1);
-  g.fillStyle = col("--muted"); g.textAlign = "left"; g.fillText("vent près du relief (km/h), direction d'où il vient", 8, W - 10);
+  g.font = "20px system-ui, sans-serif"; g.fillStyle = "#0b0d0e";
+  for (let k = 1; k < ns; k++) g.fillText(String(f.speeds[k]), cx + 3, cy - rad(k) + (k === ns - 1 ? 14 : 1));
   // vent prévu
   const amb = Math.hypot(...f.ambient) * 3.6, th = windFrom(...f.ambient) * Math.PI / 180;
   let r = 0;
@@ -1239,27 +1235,27 @@ function drawRose(f) {
 function drawEmagram(D) {
   const c = $("emagram"), g = c.getContext("2d"), Wc = c.width, Hc = c.height, cs = getComputedStyle(document.documentElement);
   const col = k => cs.getPropertyValue(k).trim();
-  const L0 = 58, R0 = 14, T0 = 14, B0 = 38, zmax = Math.max(5000, Math.ceil((D.z0 + 2500) / 1000) * 1000);
+  const L0 = 88, R0 = 14, T0 = 14, B0 = 38, zmax = Math.max(5000, Math.ceil((D.z0 + 2500) / 1000) * 1000);
   const rows = D.rows.filter(r => r.z >= Math.max(0, D.z0 - 300) && r.z <= zmax);
   const all = rows.flatMap(r => [r.T, r.Td]).concat(D.parcel.map(r => r.T));
   const tmin = Math.floor((Math.min(...all) - 2) / 5) * 5, tmax = Math.ceil((Math.max(...all) + 2) / 5) * 5;
   const X = t => L0 + (t - tmin) / (tmax - tmin) * (Wc - L0 - R0), Y = z => Hc - B0 - z / zmax * (Hc - T0 - B0);
   g.clearRect(0, 0, Wc, Hc);
-  g.font = "15px system-ui, sans-serif"; g.strokeStyle = col("--line"); g.fillStyle = col("--muted"); g.lineWidth = 1;
+  g.font = "21px system-ui, sans-serif"; g.strokeStyle = col("--line"); g.fillStyle = col("--muted"); g.lineWidth = 1;
   g.textAlign = "right";
-  for (let z = 0; z <= zmax; z += 1000) { g.beginPath(); g.moveTo(L0, Y(z)); g.lineTo(Wc - R0, Y(z)); g.stroke(); g.fillText(z + " m", L0 - 6, Y(z) + 5); }
+  for (let z = 0; z <= zmax; z += 1000) { g.beginPath(); g.moveTo(L0, Y(z)); g.lineTo(Wc - R0, Y(z)); g.stroke(); g.fillText(km(z) + " m", L0 - 8, Y(z) + 7); }
   g.textAlign = "center";
-  for (let t = tmin; t <= tmax; t += 5) { g.beginPath(); g.moveTo(X(t), T0); g.lineTo(X(t), Hc - B0); g.stroke(); g.fillText(t + "°", X(t), Hc - B0 + 20); }
+  for (let t = tmin; t <= tmax; t += 5) { g.beginPath(); g.moveTo(X(t), T0); g.lineTo(X(t), Hc - B0); g.stroke(); if (t % 10 === 0) g.fillText(t + "°", X(t), Hc - B0 + 26); }
   g.fillStyle = col("--ground"); g.fillRect(L0, Y(D.z0), Wc - L0 - R0, Hc - B0 - Y(D.z0));
   if (D.lid && D.lid > D.z0) {
     g.fillStyle = "rgba(251,191,36,.16)"; g.fillRect(L0, Y(D.lid + 300), Wc - L0 - R0, Y(D.lid) - Y(D.lid + 300));
-    g.fillStyle = "#fbbf24"; g.textAlign = "right"; g.font = "13px system-ui, sans-serif";
-    g.fillText("couvercle de l'air de vallée (estimé)", Wc - R0 - 4, Y(D.lid + 300) - 5);
+    g.fillStyle = "#fbbf24"; g.textAlign = "left"; g.font = "20px system-ui, sans-serif";
+    g.fillText("couvercle de vallée", L0 + 6, Y(D.lid + 150) + 7);
   }
   if (D.climb > 0.1 && D.top > D.z0) {
     g.fillStyle = "rgba(249,115,22,.12)"; g.fillRect(L0, Y(D.top), Wc - L0 - R0, Y(D.z0) - Y(D.top));
-    g.fillStyle = col("--accent"); g.textAlign = "left"; g.font = "600 14px system-ui, sans-serif";
-    g.fillText("sommet des thermiques " + km(D.top) + " m", L0 + 6, Y(D.top) - 6);
+    g.fillStyle = col("--accent"); g.textAlign = "left"; g.font = "600 20px system-ui, sans-serif";
+    g.fillText("sommet " + km(D.top) + " m", L0 + 6, Y(D.top) - 8);
   }
   const line = (pts, color, dash, lw) => { g.strokeStyle = color; g.lineWidth = lw; g.setLineDash(dash); g.beginPath(); pts.forEach((p, k) => k ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); g.setLineDash([]); };
   const above = rows.filter(r => r.z >= D.z0 - 50);
@@ -1269,8 +1265,8 @@ function drawEmagram(D) {
     line(D.parcel.map(r => [X(r.T), Y(r.z)]), "#f97316", [9, 5], 3);
     g.strokeStyle = col("--fg"); g.lineWidth = 2; g.setLineDash([3, 4]);
     g.beginPath(); g.moveTo(L0, Y(D.u.ceil)); g.lineTo(Wc - R0, Y(D.u.ceil)); g.stroke(); g.setLineDash([]);
-    g.fillStyle = col("--fg"); g.textAlign = "right"; g.font = "600 15px system-ui, sans-serif";
-    g.fillText((D.cu ? "base des cumulus " : "plafond utilisable ") + km(D.u.ceil) + " m", Wc - R0 - 4, Y(D.u.ceil) - 7);
+    g.fillStyle = col("--fg"); g.textAlign = "right"; g.font = "600 20px system-ui, sans-serif";
+    g.fillText((D.cu ? "cumulus " : "plafond ") + km(D.u.ceil) + " m", Wc - R0 - 4, Y(D.u.ceil) - 7);
   }
 }
 
