@@ -42,8 +42,10 @@
           <input type="range" id="rpTime" min="0" max="1000" value="0" aria-label="Instant du vol">
           <button id="rp3d" type="button" title="Basculer entre la carte et la vue 3D">3D</button>
           <label title="La carte ou la caméra suivent le planeur"><input type="checkbox" id="rpFollow" checked> Suivre</label>
-          <label title="Les autres planeurs de la base en vol ce jour-là"><input type="checkbox" id="rpMates" checked> Autres planeurs</label>
+          <label title="Les autres planeurs de la base en vol ce jour-là"><input type="checkbox" id="rpMates" checked> <span>Autres<i> planeurs</i></span></label>
+          <button id="rpMore" type="button" aria-label="Réglages et détails du suivi" aria-expanded="false" aria-controls="replayBar">⋯</button>
         </div>
+        <div id="rpShort"></div>
         <canvas id="rpMarks" height="12" title="Vert : spirale à moins de 1 km d'une pompe prévue · orange : spirale ailleurs · gris : hors de la zone calculée · jaune : pompe survolée sans spiraler"></canvas>
         <div id="rpMateList" class="mates" hidden></div>
         <div id="rpInfo" class="rpinfo"></div>

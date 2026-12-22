@@ -31,7 +31,7 @@ main { flex: 1; display: flex; min-height: 0; }
 #rpClock { font-variant-numeric: tabular-nums; font-weight: 700; min-width: 64px; }
 #rp3d.on { border-color: var(--accent); background: #2a1c12; font-weight: 700; }
 .rpinfo { margin-top: 6px; font-size: 13px; color: var(--ink2); font-variant-numeric: tabular-nums; line-height: 1.4; }
-.rpinfo b { color: var(--ink); }
+.rpinfo b { color: var(--ink); } .rprow label i { font-style: normal; }
 .rpinfo .pred { color: #fdba74; }
 .glider-ico { pointer-events: none; }
 #mapLoading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -163,7 +163,7 @@ button.big { display: block; width: 100%; margin-top: 10px; padding: 9px 12px; b
 .mate-ico span { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); font-size: 11px; font-weight: 700; text-shadow: 0 0 3px #000, 0 0 3px #000; white-space: nowrap; }
 #rpMarks { width: 100%; height: 12px; display: block; margin-top: 5px; border-radius: 3px; cursor: pointer; }
 .rpinfo .ok { color: #2dd4a7; } .rpinfo .ko { color: #fb923c; } .rpinfo .pass { color: #fbbf24; }
-#mHour, #tabs, #sheetClose { display: none; }
+#mHour, #tabs, #sheetClose, #rpMore, #rpShort { display: none; }
 /* téléphone : la carte occupe l'écran, les réglages s'ouvrent dans un volet en bas */
 @media (max-width: 860px), (orientation: landscape) and (max-height: 500px) {
   body { height: 100dvh; overflow: hidden; }
@@ -194,7 +194,14 @@ button.big { display: block; width: 100%; margin-top: 10px; padding: 9px 12px; b
   #replayBar:not([hidden]) { left: 6px; right: 6px; bottom: 6px; padding: 6px 8px; }
   .replaying #mHour { display: none; }
   .rprow { gap: 6px; } .rprow button, .rprow select { padding: 4px 8px; font-size: 14px; } .rprow label { font-size: 13px; }
-  .rprow input[type=range] { order: 9; flex-basis: 100%; }
+  /* suivi replié : une ligne de commandes, une ligne de chiffres ; « ⋯ » ouvre le reste */
+  #rpMore { display: block; min-width: 40px; font-weight: 700; } .open #rpMore { border-color: var(--accent); background: #2a1c12; }
+  #rpPlay { order: 1; } .rprow #rpTime { order: 2; flex: 1 1 60px; min-width: 60px; } #rpClock { order: 3; min-width: 0; font-size: 15px; } #rp3d { order: 4; } #rpMore { order: 5; }
+  .rprow::after { content: ""; order: 6; flex-basis: 100%; } #rpSpeed, #rpNext, .rprow label { order: 7; }
+  #replayBar:not(.open) :is(#rpSpeed, #rpNext, .rprow label, #rpMarks, #rpMateList, #rpInfo), #replayBar:not(.open) .rprow::after { display: none; }
+  #replayBar:not(.open) #rpShort { display: block; margin-top: 3px; font-size: 13px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+  .rprow label i { display: none; }
+  #rpShort b { color: var(--ink); } #rpShort .pred { color: #fdba74; }
   .rpinfo { font-size: 12px; max-height: 5.7em; overflow-y: auto; }
   #rpMateList:not([hidden]) { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } #rpMateList button { flex: none; min-height: 34px; padding: 3px 9px; }
   .leaflet-control-zoom { display: none; }

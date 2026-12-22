@@ -636,6 +636,9 @@ function initReplay() {
   });
   $("rpFollow").addEventListener("change", e => setFollow(e.target.checked));
   $("rp3d").addEventListener("click", () => toggle3D(!rp.three));
+  // téléphone : réglages et détails repliés pour laisser voir la carte
+  const more = () => { const on = $("replayBar").classList.toggle("open"); $("rpMore").setAttribute("aria-expanded", on); drawReplay(true); };
+  $("rpMore").addEventListener("click", more); $("rpShort").addEventListener("click", more);
   const loop = now => {
     requestAnimationFrame(loop);
     if (!rp.fl || !rp.playing) return;
@@ -931,13 +934,14 @@ function drawReplay(force = false) {
 
 function replayInfo(fl, k, lat, lon, alt, mates = []) {
   const K = fl.kin, gr = groundAt(lat, lon), out = [];
+  const show = short => { $("rpInfo").innerHTML = out.join("<br>"); $("rpShort").innerHTML = `<b>${km(alt)} m</b> · <b>${sgn(K.vz[k])}</b> m/s · ${short}`; };
   out.push(`<b>${km(alt)} m</b>${gr != null ? ` (${km(Math.max(0, alt - gr))} m sol)` : ""} · vario <b>${sgn(K.vz[k])}</b> m/s · ${Math.round(K.gs[k] * 3.6)} km/h sol`);
   // autres planeurs : celui qui monte le mieux à moins de 15 km
   const near = mates.map(x => ({ x, d: Math.hypot((x.lon - lon) * 111320 * Math.cos(lat * D2R), (x.lat - lat) * 111320) })).filter(o => o.d < 15000 && o.x.vz > 0.5).sort((p, q) => q.x.vz - p.x.vz)[0];
   const others = near ? `<span style="color:${near.x.m.col}">${near.x.m.fl.who}</span> monte à ${sgn(near.x.vz)} m/s, à ${fr(near.d / 1000)} km ${vers((Math.atan2((near.x.lon - lon) * Math.cos(lat * D2R), near.x.lat - lat) / D2R + 360) % 360)} (${km(near.x.alt)} m)` : "";
-  if (st.date !== fl.F.date) { out.push(`<span class="muted">La carte montre un autre jour que le vol.</span>`); $("rpInfo").innerHTML = out.join("<br>"); return; }
-  if (!st.hours.has(st.hour)) { out.push(`<span class="muted">Prévision du jour en cours de calcul…</span>`); $("rpInfo").innerHTML = out.join("<br>"); return; }
-  if (!L.latLngBounds(bounds).contains([lat, lon])) { out.push(`<span class="muted">Hors de la zone de prévision${st.zone === "terrain" ? " réduite (Carte → Zone calculée pour l'étendre)" : ""}.</span>`); $("rpInfo").innerHTML = out.join("<br>"); return; }
+  if (st.date !== fl.F.date) { out.push(`<span class="muted">La carte montre un autre jour que le vol.</span>`); show("carte d'un autre jour"); return; }
+  if (!st.hours.has(st.hour)) { out.push(`<span class="muted">Prévision du jour en cours de calcul…</span>`); show("calcul en cours…"); return; }
+  if (!L.latLngBounds(bounds).contains([lat, lon])) { out.push(`<span class="muted">Hors de la zone de prévision${st.zone === "terrain" ? " réduite (Carte → Zone calculée pour l'étendre)" : ""}.</span>`); show("hors zone de prévision"); return; }
   const T = fl.th.find(T => rp.t >= T.t0 && rp.t <= T.t1);
   const S = (spotsAt(st.hour) || []).filter(s => s.prob >= +$("minProb").value / 100 && s.vz >= 0.3);
   // pompe prévue la plus proche (centre de la zone où on la trouve)
@@ -956,7 +960,7 @@ function replayInfo(fl, k, lat, lon, alt, mates = []) {
   else out.push(`<span class="muted">Aucune pompe prévue à moins de 10 km au-dessus du seuil de fiabilité.</span>`);
   if (others) out.push(others);
   const bilan = tally(fl, rp.t); if (bilan) out.push(bilan);
-  $("rpInfo").innerHTML = out.join("<br>");
+  show(best && bd < 10000 ? `<span class="pred">pompe prévue +${fr(Math.max(0, best.s.vz))} ${where.replace(/ vers l(?:e |')(\S+)$/, (m, c) => " " + c.split("-").map(w => w[0].toUpperCase()).join(""))}</span>` : "pas de pompe prévue proche");
 }
 
 // ---------------------------------------------------------------- export des pompes du jour (.cup : SeeYou, XCSoar)
