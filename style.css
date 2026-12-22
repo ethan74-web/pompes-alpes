@@ -20,7 +20,7 @@ main { flex: 1; display: flex; min-height: 0; }
 #mapWrap { flex: 1; min-width: 0; position: relative; display: flex; }
 #map { flex: 1; min-width: 0; background: #0b0d0e; position: relative; }
 #view3d { position: absolute; inset: 0; z-index: 1100; background: #0b0d0e; overflow: hidden; touch-action: none; }
-#view3d[hidden] { display: none; }
+#view3d[hidden] { display: none; } #mapWrap:has(#view3d:not([hidden])) #map { visibility: hidden; }
 #view3d canvas { display: block; }
 #replayBar { position: absolute; left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); bottom: max(10px, env(safe-area-inset-bottom)); z-index: 1200;
   background: rgba(17, 20, 22, .92); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; box-shadow: 0 4px 18px rgba(0, 0, 0, .45); }
@@ -134,15 +134,17 @@ button.big { display: block; width: 100%; margin-top: 10px; padding: 9px 12px; b
 .side3d { overflow-y: auto; padding: 12px 16px; border-left: 1px solid var(--line); min-width: 0; }
 .side3d .summary { margin-top: 0; }
 #pumpProfile, #pumpBank { width: 100%; height: auto; margin-top: 10px; display: block; border-radius: 8px; background: var(--surf2); }
-.legend3d { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; font-size: 12px; color: var(--ink2); }
-.legend3d .sw { display: inline-block; width: 14px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: middle; }
-.sw.core { background: linear-gradient(90deg, #fde047, #ef4444, #7c3aed); }
-.sw.edge { background: rgba(255, 255, 255, .25); border: 1px solid rgba(255, 255, 255, .5); }
-.sw.helix { height: 3px !important; background: repeating-linear-gradient(90deg, #ef4444 0 4px, transparent 4px 6px); }
-.sw.glider { background: #f97316; height: 3px; }
-.legend3d button { padding: 3px 9px; font-size: 12px; min-height: 0; border-radius: 14px; opacity: .55; } .legend3d button.on { opacity: 1; border-color: var(--muted); }
-.sw.heat { background: linear-gradient(90deg, #5a2412, #d95926, #fbe3cf); }
-.sw.feed { background: #a5f3fc; height: 3px; }
+.views3d { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+.views3d button { padding: 7px 4px; font-size: 13px; } .views3d button.on { background: #2a1c12; border-color: var(--accent); font-weight: 600; }
+.cap3d { margin: 7px 2px 0; font-size: 13px; line-height: 1.45; color: var(--ink2); min-height: 1.45em; }
+.bar3d { display: inline-block; width: 60px; height: 9px; border-radius: 3px; margin: 0 3px; vertical-align: baseline; }
+.hud3d { position: absolute; left: 8px; top: 8px; padding: 4px 9px; border-radius: 6px; background: rgba(11, 13, 14, .62); color: #e6ebef; font-size: 13px; font-variant-numeric: tabular-nums; pointer-events: none; }
+.hud3d[hidden] { display: none; } .hud3d b { margin-left: 5px; color: #fff; }
+.rose3d { position: absolute; right: 10px; top: 10px; width: 30px; height: 44px; pointer-events: none; text-align: center; transform-origin: 50% 50%; }
+.rose3d i { display: block; margin: 0 auto; width: 0; border: 7px solid transparent; border-top: 0; border-bottom: 14px solid #fff; filter: drop-shadow(0 0 2px #000); } .rose3d b { font-size: 13px; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.tiles3d { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+.tiles3d div { background: var(--surf2); border-radius: 8px; padding: 8px 10px; } .tiles3d b { display: block; font-size: 20px; color: var(--ink); } .tiles3d small { display: block; font-size: 12px; color: var(--muted); min-height: 1.3em; }
+.side3d details { margin-top: 12px; font-size: 13px; color: var(--ink2); } .side3d summary { cursor: pointer; padding: 6px 0; } .side3d details p { margin: 8px 0; }
 @media (max-width: 860px), (orientation: landscape) and (max-height: 500px) {
   .winbody { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }
   .view3d { min-height: 62vh; }
@@ -203,5 +205,5 @@ button.big { display: block; width: 100%; margin-top: 10px; padding: 9px 12px; b
   #tabs button { min-height: 36px; } #panel { bottom: calc(47px + max(5px, env(safe-area-inset-bottom))); }
   #replayBar:not([hidden]) { right: auto; width: min(56%, 460px); }
   .rpinfo { max-height: 3.6em; } #rpMateList { display: none; }
-  .winbody { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); overflow: hidden; } .view3d { min-height: 0; } #pump3d { min-height: 120px; } .view3d .hint, .view3d .muted { display: none; } .winhead { padding: 4px 12px; } .side3d { overflow-y: auto; border-top: 0; }
+  .winbody { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); overflow: hidden; } .view3d { min-height: 0; } #pump3d { min-height: 120px; } .cap3d { display: none; } .views3d button { min-height: 34px; } .winhead { padding: 4px 12px; } .side3d { overflow-y: auto; border-top: 0; }
 }

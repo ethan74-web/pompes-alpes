@@ -90,7 +90,7 @@
           <button id="play" type="button" aria-label="Animer la journée">▶ Animer</button>
         </div>
         <input type="range" id="hour" min="7" max="21" step="1" value="14" aria-label="Heure locale">
-        <canvas id="daychart" width="640" height="150" aria-label="Vz attendue heure par heure"></canvas>
+        <canvas id="daychart" width="640" height="190" aria-label="Vz attendue heure par heure"></canvas>
         <p id="summary" class="summary"></p>
         <p id="flags" class="flags"></p>
       </section>
@@ -101,7 +101,7 @@
           <select id="field" aria-label="Aérodrome"></select>
         </div>
         <p id="fieldText" class="summary"></p>
-        <canvas id="fieldChart" width="640" height="190" aria-label="Pompes près du terrain heure par heure"></canvas>
+        <canvas id="fieldChart" width="640" height="200" aria-label="Pompes près du terrain heure par heure"></canvas>
         <button id="ensBtn" type="button" class="big">Dispersion de l'ensemble ECMWF (51 prévisions)</button>
         <p id="ensText" class="summary"></p>
         <canvas id="ensChart" width="640" height="300" hidden aria-label="Sommet des thermiques selon les 51 membres de l'ensemble"></canvas>
@@ -208,20 +208,23 @@
       <div class="winbody">
         <div class="view3d">
           <div id="pump3d" aria-label="Pompe en trois dimensions"></div>
-          <div class="legend3d" id="layers3d" role="group" aria-label="Éléments affichés">
-            <button type="button" data-k="air"><i class="sw core"></i>air qui monte</button>
-            <button type="button" data-k="traces"><i class="sw helix"></i>vraies traces</button>
-            <button type="button" data-k="zones"><i class="sw edge"></i>zones où chercher</button>
-            <button type="button" data-k="sol"><i class="sw feed"></i>air au sol</button>
-            <button type="button" data-k="chaleur"><i class="sw heat"></i>chaleur du sol</button>
+          <div class="views3d" id="views3d" role="group" aria-label="Vue">
+            <button type="button" data-k="pompe">La pompe</button>
+            <button type="button" data-k="ou">Où la chercher</button>
+            <button type="button" data-k="air">D'où vient l'air</button>
           </div>
-          <p class="hint">Glisser pour tourner, molette ou pincer pour zoomer. Tout est à l'échelle sauf le planeur, grossi 3 fois ; le temps passe 8 fois plus vite. Les traces viennent d'autres jours, donc d'un autre vent. La colonne montre une pompe moyenne : la vraie est dans le cercle blanc plein une fois sur deux, dans le cercle pointillé 95 fois sur 100.</p>
+          <p id="cap3d" class="cap3d"></p>
         </div>
         <div class="side3d">
-          <p id="pumpText" class="summary"></p>
-          <canvas id="pumpProfile" width="640" height="520" aria-label="Vitesse verticale selon l'altitude"></canvas>
-          <canvas id="pumpBank" width="640" height="300" aria-label="Vz au vario selon l'inclinaison"></canvas>
-          <p class="hint">Force et plafond : ceux de la carte. Forme : relevée dans 2 904 spirales des vols de la base (largeur, force selon l'altitude, erreur de centrage habituelle d'environ 90 m). Aucun anneau de descendance n'est dessiné : il n'apparaît pas en moyenne autour des pompes traversées.</p>
+          <div id="pumpTiles" class="tiles3d"></div>
+          <p id="pumpMain" class="summary"></p>
+          <canvas id="pumpProfile" width="640" height="480" aria-label="Vitesse verticale selon l'altitude"></canvas>
+          <details>
+            <summary>En savoir plus</summary>
+            <div id="pumpMore"></div>
+            <canvas id="pumpBank" width="640" height="340" aria-label="Vz au vario selon l'inclinaison"></canvas>
+            <p>Vue 3D : glisser pour tourner, molette ou pincer pour zoomer. Tout est à l'échelle sauf le planeur, grossi 5 fois ; le temps passe 8 fois plus vite. Force et plafond : ceux de la carte. Forme : relevée dans 2 904 spirales (largeur, force selon l'altitude, erreur de centrage d'environ 90 m).</p>
+          </details>
         </div>
       </div>
     </div>

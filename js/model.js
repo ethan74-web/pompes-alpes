@@ -1265,11 +1265,12 @@ function meanWind(S, l) {
 /**
  * Alimentation d'une pompe (i, j) : d'où vient l'air qui la nourrit, et ce que devient la pompe selon le vent.
  * Renvoie une fenêtre de contributions, quelques trajets d'air, et la Vz attendue pour 16 directions x 5 forces de vent.
+ * basin : seulement les contributions et les trajets, à moins de 3,6 km (vue 3D, rapide).
  */
-export function feedAnalysis(T, F, i, j) {
+export function feedAnalysis(T, F, i, j, basin = false) {
   const { nx, ny, dx } = T.meta, S = F.S, p0 = j * nx + i;
   useLattice(T, S.box);
-  const RW = Math.round(9000 / dx);
+  const RW = Math.round((basin ? 3600 : 9000) / dx);
   const i0 = Math.max(0, i - RW), i1 = Math.min(nx, i + RW + 1), j0 = Math.max(0, j - RW), j1 = Math.min(ny, j + RW + 1);
   const w = i1 - i0, h = j1 - j0;
   const fl = feedFlow(T, F.H, p => [F.ua[p], F.va[p]], i0, i1, j0, j1, F.Hloc);
@@ -1296,6 +1297,9 @@ export function feedAnalysis(T, F, i, j) {
     starts.push(q);
   }
   const paths = starts.map(q => { const pts = []; let c = q, k = 0; while (c >= 0 && k <= fl.it + 1) { pts.push(i0 + (c % w), j0 + Math.floor(c / w)); if (near(c)) break; c = fl.down[c]; k++; } return pts; });
+  const raster = new Uint8Array(w * h);
+  for (let q = 0; q < w * h; q++) raster[q] = cmax > 0 ? Math.round(255 * Math.sqrt(contrib[q] / cmax)) : 0;
+  if (basin) return { i0, j0, w, h, raster, paths };
   // rose des vents : vent uniforme imposé dans la fenêtre (direction d'où il vient, force en km/h)
   const z = T.elev[p0], zb = Math.min(z, T.zs[p0]), zi = Math.max(250, F.top[p0] - zb);
   const hf = heatFlat(F.H[p0]), wstar = Math.cbrt(9.81 / 300 * F.H[p0] * hf / 1105 * zi), kf = reliefGain(z), sg = strengthGain(z, T.plain[p0]);
@@ -1317,8 +1321,6 @@ export function feedAnalysis(T, F, i, j) {
     rose.push(row);
   }
   const amb = microMet(T, p0, ...(() => { const l = Math.min(NZ - 1, Math.round((z + 200) / DZ)); return [prof4(T, S.uu, p0, l), prof4(T, S.vv, p0, l)]; })());
-  const raster = new Uint8Array(w * h);
-  for (let q = 0; q < w * h; q++) raster[q] = cmax > 0 ? Math.round(255 * Math.sqrt(contrib[q] / cmax)) : 0;
   // même force du jour que la carte
   const now = vzAt(best(fl), Math.hypot(...amb)), depth = F.cu[p0] ? Math.max(0, F.top[p0] - F.zl[p0]) : 0, cal = v => F.soir * dayForce(v, F.ceil[p0], depth, F.kApi, F.matin);
   return { i0, j0, w, h, raster, paths, total, rose: rose.map(r => r.map(cal)), speeds, dirs, ambient: amb, vzNow: cal(now) };

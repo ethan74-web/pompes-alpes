@@ -116,24 +116,24 @@ function store(h, F) {
     H[p] = Math.min(255, Math.round(F.H[p] / 2));
     conv[p] = Math.min(255, Math.round(F.conv[p] * 100));
   }
-  // flèches : vent dans la couche convective tous les ~3,3 km ; flux près du relief (brises + vent) tous les 900 m
-  const arrows = [], st = 22;
-  for (let j = st >> 1; j < meta.ny; j += st) for (let i = st >> 1; i < meta.nx; i += st) {
-    const p = j * meta.nx + i;
-    if (!T.cover[p]) continue;
-    const [u, v] = windAt(T, F.S, p);
-    arrows.push(i, j, u, v);
-  }
-  const surf = [], s2 = 6;
-  for (let j = s2 >> 1; j < meta.ny; j += s2) for (let i = s2 >> 1; i < meta.nx; i += s2) {
-    const p = j * meta.nx + i;
-    if (!T.cover[p]) continue;
-    surf.push(i, j, F.flow.fu[p], F.flow.fv[p]);
-  }
-  cur.hours.set(h, { climb, ceil: F.ceil, H, conv, arrows, surf: new Float32Array(surf), wave: F.wave, ridge: F.ridge });
+  // flèches : vent dans la couche convective tous les 3,3 km ; air près du relief (brises + vent), moyenne par carré de 450 m
+  const arrows = windGrid(22, (i, j) => { const p = (j + 11) * meta.nx + i + 11; return i + 11 < meta.nx && j + 11 < meta.ny && T.cover[p] ? windAt(T, F.S, p) : null; });
+  const surf = windGrid(3, (i, j) => {
+    let u = 0, v = 0, k = 0;
+    for (let b = j; b < Math.min(meta.ny, j + 3); b++) for (let a = i; a < Math.min(meta.nx, i + 3); a++) { const p = b * meta.nx + a; if (T.cover[p]) { u += F.flow.fu[p]; v += F.flow.fv[p]; k++; } }
+    return k ? [u / k, v / k] : null;
+  });
+  cur.hours.set(h, { climb, ceil: F.ceil, H, conv, arrows, surf, wave: F.wave, ridge: F.ridge });
   // champs complets gardés pour les deux dernières heures (diagnostic au clic)
   cur.full.set(h, F);
   trimFull();
+}
+
+/** Grille de vent pour la carte (js/vent.js) : une valeur par carré de s mailles, en cm/s ; -32768 hors de la zone calculée. */
+function windGrid(s, get) {
+  const { meta } = T, w = Math.ceil(meta.nx / s), h = Math.ceil(meta.ny / s), d = new Int16Array(w * h * 2).fill(-32768);
+  for (let b = 0; b < h; b++) for (let a = 0; a < w; a++) { const q = get(a * s, b * s); if (q) { d[(b * w + a) * 2] = Math.round(q[0] * 100); d[(b * w + a) * 2 + 1] = Math.round(q[1] * 100); } }
+  return { s, w, h, d };
 }
 
 /** Deux heures complètes en mémoire, dont toujours l'heure affichée : un clic pendant le calcul de la journée répond aussitôt. */
@@ -156,8 +156,7 @@ function render(m) {
     const c = sc.col(v);
     img[p * 4] = c[0]; img[p * 4 + 1] = c[1]; img[p * 4 + 2] = c[2]; img[p * 4 + 3] = 255 * a;
   }
-  const surf = D.surf.slice();
-  post({ type: "image", token: m.token, h: m.h, layer: m.layer, img: img.buffer, arrows: D.arrows, surf }, [img.buffer, surf.buffer]);
+  post({ type: "image", token: m.token, h: m.h, layer: m.layer, img: img.buffer, arrows: D.arrows, surf: D.surf }, [img.buffer]);
 }
 
 function flushPending() {
@@ -183,7 +182,7 @@ async function point(m) {
   if (!cur.hours.has(m.h)) { cur.pending.push({ kind: "point", m }); return; }
   const F = await fullHour(m.h);
   const D = pointSounding(T, F, m.i, m.j);
-  if (m.pump) D.pump = pumpStructure(T, F, m.i, m.j);
+  if (m.pump) { D.pump = pumpStructure(T, F, m.i, m.j); D.pump.basin = feedAnalysis(T, F, m.i, m.j, true); }
   if (m.feed) D.feed = feedAnalysis(T, F, m.i, m.j);
   const tr = [];
   if (D.feed) tr.push(D.feed.raster.buffer);
